@@ -87,11 +87,12 @@ class KmBackend:
         # #8). All are lossless for classification. See km_owx_fix.
         import km_owx_fix
         owx, _injected = km_owx_fix.prepare_owx_for_km(owx)
-        # Hand km functional syntax, not OWL/XML. With --route auto, km <= v1.6.5
-        # sends OWL/XML containing DL-safe rules to its slow ht_rules route, while
-        # the same content in functional syntax takes the ground-rule path: IAO
-        # took 1,238 s as OWL/XML and ~1 s as functional syntax (km #7, fixed in
-        # km v1.7.0). With no prefixes left, horned-owl writes every IRI in full.
+        # Hand km functional syntax, not OWL/XML. With --route auto, km (v1.6.5
+        # and still v1.7.0) sends OWL/XML containing DL-safe rules to its slow
+        # ht_rules route, while the same content in functional syntax takes the
+        # ground-rule path: IAO took 1,320 s as OWL/XML and 0.3 s as functional
+        # syntax on v1.7.0 (km #7). With no prefixes left, horned-owl writes every
+        # IRI in full.
         ofn = pyhornedowl.open_ontology_from_string(
             owx, serialization="owx").save_to_string(serialization="ofn")
         repairs: dict = {}
