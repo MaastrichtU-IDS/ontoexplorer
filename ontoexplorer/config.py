@@ -254,6 +254,7 @@ class Settings(BaseSettings):
     # empty => built-in defaults (owl,skos — measured as the ontology-dense, distinct topics).
     github_topics: str = ""              # comma-separated GitHub topics
     github_max_repos_per_topic: int = 25
+    github_max_files_per_repo: int = 25   # bound one repo's share of the budget (breadth)
     # COMPLEMENT: file-content code search (untagged repos; <384 KB index ceiling).
     github_search_queries: str = ""      # comma-separated; empty => built-in defaults
     github_min_interval_ms: int = 6500   # ~10/min search politeness floor (code + repo search)

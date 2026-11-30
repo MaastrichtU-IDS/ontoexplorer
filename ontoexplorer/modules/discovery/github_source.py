@@ -14,6 +14,7 @@ admission gate's checks; the real ontology IRI is determined at ingest.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -53,8 +54,46 @@ _SKIP_PATH_SEGMENTS = {
     "test", "tests", "example", "examples", "archive", "archived",
     "components", "imports", "patterns", "subsets", "modules",
     "deprecated", "obsolete", "tmp", "temp", "scratch", "node_modules",
+    "fixture", "fixtures",
 }
 _SKIP_FILENAME_SUFFIXES = ("-module", "-import", "_import", "-merged", "merged_import")
+
+# A path segment that is a dotted version, e.g. "0.12.0", "v1.2", "2.0.1" (>=1 dot,
+# so a bare number like "2" or a year "2018" is NOT treated as a version).
+_VERSION_SEG = re.compile(r"^v?\d+(?:\.\d+)+$", re.IGNORECASE)
+
+
+def _version_key(seg: str) -> tuple[int, ...]:
+    """Numeric sort key for a version segment ('0.12.0' -> (0, 12, 0))."""
+    return tuple(int(p) for p in seg.lstrip("vV").split(".") if p.isdigit())
+
+
+def _collapse_versioned(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Collapse versioned release copies of the same file to the highest version.
+
+    Among ``(path, sha)`` entries whose paths differ only by dotted-version segments
+    (e.g. ``static/ontology/0.1.0/core.ttl`` vs ``.../0.10.0/core.ttl``), keep only the
+    highest version. Paths with no version segment pass through unchanged. First-
+    appearance order is preserved so the per-repo cap downstream is deterministic.
+    """
+    best: dict[str, tuple[tuple[int, ...], int, str, str]] = {}  # masked -> (vkey, idx, path, sha)
+    out: list[tuple[int, str, str]] = []
+    for idx, (path, sha) in enumerate(items):
+        parts = path.split("/")
+        vidx = [i for i, p in enumerate(parts) if _VERSION_SEG.match(p)]
+        if not vidx:
+            out.append((idx, path, sha))
+            continue
+        masked = "/".join("{V}" if i in vidx else p for i, p in enumerate(parts))
+        vkey = tuple(k for i in vidx for k in _version_key(parts[i]))
+        cur = best.get(masked)
+        if cur is None:
+            best[masked] = (vkey, idx, path, sha)
+        elif vkey > cur[0]:
+            best[masked] = (vkey, idx, path, sha)
+    out.extend((idx, path, sha) for (_, idx, path, sha) in best.values())
+    out.sort(key=lambda t: t[0])
+    return [(path, sha) for _, path, sha in out]
 
 
 def _is_noise_path(path: str) -> bool:
@@ -89,6 +128,7 @@ class GithubDiscoverySource:
         require_compliant_license: bool = True,
         max_file_bytes: int = 8 * 1024 * 1024,
         max_repos_per_topic: int = 25,
+        max_files_per_repo: int = 25,
     ) -> None:
         self._client = client
         self._seed_repos = list(seed_repos or [])
@@ -98,6 +138,7 @@ class GithubDiscoverySource:
         self._require_compliant_license = require_compliant_license
         self._max_file_bytes = max_file_bytes
         self._max_repos_per_topic = max_repos_per_topic
+        self._max_files_per_repo = max_files_per_repo
         self.name = "github"
 
     async def _enumerate_repo(self, full_name: str, seen: set[str], hits: list[_Hit]) -> None:
@@ -116,6 +157,11 @@ class GithubDiscoverySource:
         except GithubDiscoveryError as exc:
             logger.debug("github_discover repo_skipped reason=%s", exc.reason)
             return
+        # Collect this repo's candidate blobs, then collapse versioned release copies
+        # to the latest and cap the per-repo count, so one repo with a huge versioned
+        # release tree (e.g. static/ontology/<version>/*) can't starve breadth across
+        # the other repos within the harvest budget.
+        local: list[tuple[str, str]] = []  # (path, sha)
         for entry in tree:
             if entry.get("type") != "blob":
                 continue
@@ -128,6 +174,9 @@ class GithubDiscoverySource:
             sha = entry.get("sha") or ""
             if not sha or sha in seen:
                 continue
+            local.append((path, sha))
+        local = _collapse_versioned(local)[: self._max_files_per_repo]
+        for path, sha in local:
             seen.add(sha)
             html = f"https://github.com/{full_name}/blob/{quote(branch)}/{quote(path)}"
             hits.append(_Hit(full_name, path, sha, html))
