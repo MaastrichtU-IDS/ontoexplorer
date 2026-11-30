@@ -161,3 +161,66 @@ jobs:
           tags: ${{ matrix.image }}:ci
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
+
+  reasoner-image:
+    name: Reasoner image (${{ matrix.arch }})
+    # Builds the reasoner-service image for each architecture on a native
+    # runner and runs the service's tests inside it. Unlike the "Reasoner
+    # service" job, the km and Konclude tests run here against the real
+    # binaries, so a km or Konclude bump is tested before release. arm64 uses
+    # Dockerfile.arm64 (the native Apple Silicon image), which no other job
+    # builds. Only runs when the reasoner service or this workflow changes:
+    # the arm64 build compiles Konclude and km from source.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            dockerfile: docker/reasoner-service/Dockerfile
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            dockerfile: docker/reasoner-service/Dockerfile.arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Detect reasoner-service changes
+        id: changes
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            reasoner:
+              - 'docker/reasoner-service/**'
+              - '.github/workflows/ci.yml'
+
+      - name: Set up Docker Buildx
+        if: steps.changes.outputs.reasoner == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Build reasoner-service image (${{ matrix.arch }})
+        if: steps.changes.outputs.reasoner == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: docker/reasoner-service
+          file: ${{ matrix.dockerfile }}
+          push: false
+          load: true
+          tags: ontoexplorer-reasoner-service:ci
+          cache-from: type=gha,scope=reasoner-service-${{ matrix.arch }}
+          cache-to: type=gha,scope=reasoner-service-${{ matrix.arch }},mode=max
+
+      # The tests are not copied into the image, so mount them read-only and
+      # add the test-only packages on top of the image's runtime pins.
+      - name: Pytest inside the image
+        if: steps.changes.outputs.reasoner == 'true'
+        run: |
+          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$PWD/docker/reasoner-service:/src:ro" -w /src \
+            ontoexplorer-reasoner-service:ci sh -c '
+              set -e
+              km routes > /dev/null
+              Konclude -h > /dev/null 2>&1 || command -v Konclude
+              pip install -q --root-user-action=ignore pytest "fakeredis>=2.41" httpx
+              python -m pytest -q -p no:cacheprovider -rs --maxfail=5'
