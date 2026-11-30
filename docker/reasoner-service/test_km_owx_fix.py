@@ -268,8 +268,8 @@ def test_km_ignores_declared_builtin_datatype():
 
 
 def test_backend_feeds_km_functional_syntax_with_full_iris(monkeypatch):
-    """km <= v1.6.5 routes OWL/XML with DL-safe rules to a slow route (IAO:
-    1,238 s vs ~1 s as functional syntax, km #7), and echoes prefixed names
+    """km (v1.6.5, v1.7.0) routes OWL/XML with DL-safe rules to a slow route
+    (IAO: 1,320 s vs 0.3 s as functional syntax, km #7), and echoes prefixed names
     back (km #8). The backend must hand km prefix-free functional syntax.
     Runs without the km binary: subprocess.run is replaced."""
     pytest.importorskip("pyoxigraph")
