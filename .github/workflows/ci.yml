@@ -170,9 +170,11 @@ jobs:
     # binaries, so a km or Konclude bump is tested before release. arm64 uses
     # Dockerfile.arm64 (the native Apple Silicon image), which no other job
     # builds. Only runs when the reasoner service or this workflow changes:
-    # the arm64 build compiles Konclude and km from source.
+    # the arm64 build compiles Konclude and km from source. An uncached arm64
+    # build takes about 50 minutes, mostly Konclude at make -j1 (kept for Docker
+    # Desktop memory, see Dockerfile.arm64); cached reruns take a few minutes.
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
