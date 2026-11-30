@@ -162,6 +162,49 @@ async def test_noise_paths_skipped_in_tree_walk():
 
 
 @pytest.mark.anyio
+async def test_versioned_releases_collapse_to_latest():
+    # Same module under several semver release dirs -> only the highest kept;
+    # a non-versioned file passes through. (0.10.0 > 0.2.0 numerically.)
+    client = StubClient(
+        repos={"o/r": _repo(branch="main")},
+        trees={"o/r": [
+            {"type": "blob", "path": "static/ontology/0.1.0/core.ttl", "sha": "a", "size": 10},
+            {"type": "blob", "path": "static/ontology/0.2.0/core.ttl", "sha": "b", "size": 10},
+            {"type": "blob", "path": "static/ontology/0.10.0/core.ttl", "sha": "c", "size": 10},
+            {"type": "blob", "path": "vocab.owl", "sha": "d", "size": 10},   # not versioned -> keep
+        ]},
+    )
+    src = GithubDiscoverySource(client, seed_repos=["o/r"], topics=[], queries=[])
+    out = await src.discover(limit=20)
+    paths = sorted(c.title.split("/", 2)[2] for c in out)
+    assert paths == ["static/ontology/0.10.0/core.ttl", "vocab.owl"]
+
+
+@pytest.mark.anyio
+async def test_fixtures_path_skipped():
+    client = StubClient(
+        repos={"o/r": _repo()},
+        trees={"o/r": [
+            {"type": "blob", "path": "packages/fixtures/session-parity.nt", "sha": "a", "size": 10},
+            {"type": "blob", "path": "onto.ttl", "sha": "b", "size": 10},
+        ]},
+    )
+    src = GithubDiscoverySource(client, seed_repos=["o/r"], topics=[], queries=[])
+    out = await src.discover(limit=20)
+    assert [c.title.split("/", 2)[2] for c in out] == ["onto.ttl"]
+
+
+@pytest.mark.anyio
+async def test_max_files_per_repo_caps_one_repo():
+    tree = [{"type": "blob", "path": f"o{i}.owl", "sha": str(i), "size": 10} for i in range(10)]
+    client = StubClient(repos={"o/r": _repo()}, trees={"o/r": tree})
+    src = GithubDiscoverySource(client, seed_repos=["o/r"], topics=[], queries=[],
+                               max_files_per_repo=3)
+    out = await src.discover(limit=20)
+    assert len(out) == 3
+
+
+@pytest.mark.anyio
 async def test_topic_discovery_tree_walks_found_repos():
     client = StubClient(
         repos={"obo/thing": _repo(spdx="CC0-1.0", branch="main")},

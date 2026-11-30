@@ -1989,6 +1989,7 @@ def discover_github(self, limit: int | None = None, dry_run: bool = True) -> dic
         require_compliant_license=settings.github_require_compliant_license,
         max_file_bytes=settings.github_max_file_bytes,
         max_repos_per_topic=settings.github_max_repos_per_topic,
+        max_files_per_repo=settings.github_max_files_per_repo,
     )
     budget = RunBudget(limit or settings.harvest_max_candidates)
 
