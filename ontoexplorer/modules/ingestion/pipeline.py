@@ -686,6 +686,13 @@ async def _refine_ontology_naming(
             )
         if title and not row.title:
             values["title"] = title
+        elif not title and not row.title:
+            # No embedded dcterms:title (common for harvested GitHub ontologies):
+            # derive a displayable title so the quality gate's "no title" check does
+            # not hold the version. Prefer the refined shortname, else the IRI tail.
+            derived = values.get("shortname") or row.shortname or infer_shortname_from_iri(ontology_iri)
+            if derived:
+                values["title"] = derived
         if values:
             await db.execute(
                 update(Ontology).where(Ontology.id == ontology_id).values(**values)

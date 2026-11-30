@@ -89,17 +89,22 @@ async def test_dry_run_enqueues_nothing(delay_calls):
 
 async def test_live_run_enqueues_admitted_with_provenance(delay_calls):
     src = _FakeSource([
-        _cand("http://ex.org/a", download_url="http://ex.org/a.owl", acronym="CO_320"),
+        _cand("http://ex.org/a", download_url="http://ex.org/a.owl",
+              acronym="CO_320", license="CC-BY-4.0"),
         _cand("http://ex.org/b"),
     ])
     report = await _run(src, dry_run=False)
     assert (report.seen, report.admitted, report.enqueued) == (2, 2, 2)
-    # The catalogue acronym is threaded into the ingest enqueue (None when absent).
+    # The catalogue acronym AND the verified source license are threaded into the
+    # ingest enqueue (None when absent), so the gate doesn't re-hold on a missing
+    # content-embedded license.
     assert delay_calls == [
         {"url": "http://ex.org/a.owl", "groups": _GROUPS,
-         "source_catalogue": _PEER, "source_acronym": "CO_320"},
+         "source_catalogue": _PEER, "source_acronym": "CO_320",
+         "declared_license": "CC-BY-4.0"},
         {"iri": "http://ex.org/b", "groups": _GROUPS,
-         "source_catalogue": _PEER, "source_acronym": None},
+         "source_catalogue": _PEER, "source_acronym": None,
+         "declared_license": None},
     ]
     assert report.as_dict() == {
         "source": "fake", "seen": 2, "admitted": 2, "enqueued": 2,

@@ -72,6 +72,11 @@ async def run_harvest(
         ingest_ontology.delay(
             **{kind: value}, groups=groups,
             source_catalogue=source_catalogue, source_acronym=candidate.acronym,
+            # The discovery source verified the repo/catalogue license (GitHub requires
+            # a compliant repo license); thread it as the version's declared license so
+            # the quality gate doesn't hold harvested ontologies whose *content* embeds
+            # no license statement.
+            declared_license=candidate.license,
         )
         report.enqueued += 1
 
