@@ -228,6 +228,10 @@ class Settings(BaseSettings):
     federation_peers_json: str = ""
     federation_fanout_timeout_ms: int = 8000      # overall budget for a fan-out
     federation_cache_ttl_s: int = 300             # per-peer response cache
+    # Sources-tab overview probe cache: counts + health change slowly and a cold
+    # probe can be slow (e.g. AgroPortal ~5s), so this is cached longer than the
+    # per-query response cache to keep the directory snappy.
+    federation_overview_cache_ttl_s: int = 900
     federation_max_results_per_peer: int = 25
     federation_max_response_bytes: int = 2 * 1024 * 1024  # per peer response
     federation_max_redirects: int = 3

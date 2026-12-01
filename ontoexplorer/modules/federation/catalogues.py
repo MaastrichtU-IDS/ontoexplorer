@@ -22,7 +22,7 @@ from ontoexplorer.config import get_settings
 from ontoexplorer.modules.federation import adapters as _ad
 from ontoexplorer.modules.federation import client
 from ontoexplorer.modules.federation.client import FederationFetchError
-from ontoexplorer.modules.federation.config import Peer, get_federation_peers
+from ontoexplorer.modules.federation.config import ManagedPeer, Peer, get_federation_peers
 from ontoexplorer.modules.federation.models import CatalogueOverview
 
 logger = logging.getLogger(__name__)
@@ -146,7 +146,7 @@ async def _cached_probe(peer: Peer) -> dict:
     data = {"status": status, "took_ms": took_ms, "total": total, "checked_at": _now_iso()}
     try:
         await asyncio.wait_for(
-            asyncio.to_thread(_cache_set, key, data, get_settings().federation_cache_ttl_s),
+            asyncio.to_thread(_cache_set, key, data, get_settings().federation_overview_cache_ttl_s),
             _CACHE_TIMEOUT_S,
         )
     except asyncio.TimeoutError:
@@ -154,17 +154,24 @@ async def _cached_probe(peer: Peer) -> dict:
     return data
 
 
-async def catalogues_overview(local_total: int, peers: list[Peer] | None = None) -> dict:
+async def catalogues_overview(
+    local_total: int,
+    managed: list[ManagedPeer] | None = None,
+    peers: list[Peer] | None = None,
+) -> dict:
     """Directory of the local catalogue + each federated peer (health + counts).
 
-    ``local_total`` is this instance's own artefact count (computed by the caller
-    from the DB). Peers are probed concurrently under the fan-out budget only when
-    federation is enabled; a peer that doesn't finish in time is ``timeout``.
-    Never raises on a peer.
+    ``local_total`` is this instance's own artefact count (computed by the caller).
+    ``managed`` is the hybrid roster (config ∪ DB; see
+    :func:`ontoexplorer.modules.federation.registry.get_managed_peers`); the legacy
+    ``peers`` arg (config peers only) is still accepted and wrapped as enabled config
+    peers. Enabled peers are probed concurrently under the fan-out budget; disabled
+    peers are listed (greyed) but never probed. Never raises on a peer.
     """
     settings = get_settings()
-    if peers is None:
-        peers = get_federation_peers()
+    if managed is None:
+        base = peers if peers is not None else get_federation_peers()
+        managed = [ManagedPeer(p, enabled=True, managed_by="config") for p in base]
 
     local = CatalogueOverview(
         id=LOCAL_ID, label=LOCAL_LABEL, kind="local", managed_by="config",
@@ -176,30 +183,40 @@ async def catalogues_overview(local_total: int, peers: list[Peer] | None = None)
     reachable_total = local_total or 0
     peers_probed = 0
 
-    if peers and settings.federation_enabled:
-        peers_probed = len(peers)
-        budget_s = settings.federation_fanout_timeout_ms / 1000.0
-        tasks = [asyncio.ensure_future(_cached_probe(p)) for p in peers]
-        _done, pending = await asyncio.wait(tasks, timeout=budget_s)
-        for t in pending:
-            t.cancel()
-        for peer, task in zip(peers, tasks):
-            if task in pending or task.cancelled():
-                status, took_ms, total, checked_at = "timeout", int(budget_s * 1000), None, None
-            elif task.exception() is not None:
-                logger.warning("federation overview: peer %s probe raised: %r", peer.id, task.exception())
-                status, took_ms, total, checked_at = "error", 0, None, None
+    if managed and settings.federation_enabled:
+        # Probe only the enabled peers (concurrently); keep a result per peer.
+        enabled = [m for m in managed if m.enabled]
+        peers_probed = len(enabled)
+        results: dict[int, tuple] = {}
+        if enabled:
+            budget_s = settings.federation_fanout_timeout_ms / 1000.0
+            tasks = [asyncio.ensure_future(_cached_probe(m.peer)) for m in enabled]
+            _done, pending = await asyncio.wait(tasks, timeout=budget_s)
+            for t in pending:
+                t.cancel()
+            for m, task in zip(enabled, tasks):
+                if task in pending or task.cancelled():
+                    results[id(m)] = ("timeout", int(budget_s * 1000), None, None)
+                elif task.exception() is not None:
+                    logger.warning("federation overview: peer %s probe raised: %r", m.peer.id, task.exception())
+                    results[id(m)] = ("error", 0, None, None)
+                else:
+                    r = task.result()
+                    results[id(m)] = (r["status"], r["took_ms"], r["total"], r["checked_at"])
+
+        for m in managed:
+            if m.enabled:
+                status, took_ms, total, checked_at = results[id(m)]
+                if status in _RESPONDING:
+                    responding += 1
+                    if total:
+                        reachable_total += total
             else:
-                r = task.result()
-                status, took_ms, total, checked_at = r["status"], r["took_ms"], r["total"], r["checked_at"]
-            if status in _RESPONDING:
-                responding += 1
-                if total:
-                    reachable_total += total
+                status, took_ms, total, checked_at = "disabled", 0, None, None
             cats.append(CatalogueOverview(
-                id=peer.id, label=peer.label, kind="federated", managed_by="config",
-                adapter=peer.adapter, type_label=_type_label(peer),
-                base_url=peer.base_url, ui_url=peer.ui_url, enabled=True,
+                id=m.peer.id, label=m.peer.label, kind="federated", managed_by=m.managed_by,
+                adapter=m.peer.adapter, type_label=_type_label(m.peer),
+                base_url=m.peer.base_url, ui_url=m.peer.ui_url, enabled=m.enabled,
                 status=status, took_ms=took_ms, total=total, checked_at=checked_at,
             ))
 

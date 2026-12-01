@@ -54,6 +54,19 @@ class Peer:
     ui_url: str | None = None
 
 
+@dataclass(frozen=True)
+class ManagedPeer:
+    """A peer plus where it came from and whether it's active (Phase 2).
+
+    ``managed_by`` is ``"config"`` (from ``FEDERATION_PEERS_JSON``, immutable) or
+    ``"db"`` (admin-added, editable). The Sources tab shows disabled peers too, so
+    this carries ``enabled`` rather than pre-filtering."""
+
+    peer: Peer
+    enabled: bool = True
+    managed_by: Literal["config", "db"] = "config"
+
+
 def _parse_auth(raw: object) -> PeerAuth | None:
     if raw is None:
         return None

@@ -56,7 +56,7 @@ class CatalogueOverview(BaseModel):
     base_url: str | None = None
     ui_url: str | None = None
     enabled: bool = True
-    status: Literal["local", "ok", "empty", "timeout", "error", "unauthorized"]
+    status: Literal["local", "ok", "empty", "timeout", "error", "unauthorized", "disabled"]
     took_ms: int = 0
     total: int | None = None
     checked_at: str | None = None

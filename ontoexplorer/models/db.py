@@ -745,3 +745,33 @@ class StatsSnapshot(Base):
     payload: Mapped[dict] = mapped_column(
         JSON().with_variant(JSONB, "postgresql"), nullable=False, default=dict)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FederationPeer(Base):
+    """An admin-added federated MOD-API peer (Phase 2).
+
+    Config peers (``FEDERATION_PEERS_JSON``) stay in env and are not stored here;
+    this table holds only peers added at runtime. A row maps 1:1 to a federation
+    ``Peer``. Secrets are never stored: ``auth_secret_ref`` is the NAME of an env
+    var (delivered by Vault→VSO), mirroring ``PeerAuth.secret_ref``."""
+
+    __tablename__ = "federation_peers"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    # The federation Peer.id (slug) — unique across config + db (enforced in code).
+    peer_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    label: Mapped[str] = mapped_column(String, nullable=False)
+    base_url: Mapped[str] = mapped_column(String, nullable=False)
+    mod_path: Mapped[str] = mapped_column(String, nullable=False, default="/mod", server_default="/mod")
+    adapter: Mapped[str] = mapped_column(String, nullable=False, default="mod", server_default="mod")
+    ui_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    timeout_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=8000, server_default="8000")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    # Vault-reference auth (no secret stored). auth_secret_ref = env var NAME.
+    auth_kind: Mapped[str | None] = mapped_column(String, nullable=True)      # apikey_header | apikey_param
+    auth_secret_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    auth_name: Mapped[str | None] = mapped_column(String, nullable=True)      # query-param name for apikey_param
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)     # user id of the admin who added it
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

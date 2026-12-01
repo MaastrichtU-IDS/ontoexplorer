@@ -856,9 +856,15 @@ async def list_ontologies(
         from ontoexplorer.modules.federation.config import get_settings as _fed_settings
         if _fed_settings().federation_enabled:
             from ontoexplorer.modules.federation import service as _fed_service
-            fed_task = asyncio.ensure_future(_fed_service.federated_artefacts(q, fed_local_iris))
-            # Never leave an unretrieved exception if the local query fails first.
-            fed_task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            from ontoexplorer.modules.federation.registry import effective_peers, get_managed_peers
+            # Hybrid roster: config peers ∪ enabled admin-added DB peers (Phase 2).
+            _fed_peers = effective_peers(await get_managed_peers(db))
+            if _fed_peers:
+                fed_task = asyncio.ensure_future(
+                    _fed_service.federated_artefacts(q, fed_local_iris, peers=_fed_peers)
+                )
+                # Never leave an unretrieved exception if the local query fails first.
+                fed_task.add_done_callback(lambda t: t.cancelled() or t.exception())
 
     try:
         payload = await _list_ontologies_local(
