@@ -204,7 +204,11 @@ def _row(raw: Any, ctx: dict[str, str], peer: Peer) -> ArtefactRow | None:
     # homepage-less artefact's landing fallback resolves on peers whose MOD-API
     # is not served at /mod (e.g. AgroPortal at /mod-api). The self peer sets
     # mod_path="/mod"; a peer with no mod_path falls back to {base_url}/artefacts.
-    landing = homepage or f"{peer.base_url.rstrip('/')}{peer.mod_path}/artefacts/{quote(acronym, safe='')}"
+    # Prefer the artefact's own homepage/landingPage; else the peer's human-UI URL
+    # template (so the link doesn't land on an auth-gated MOD-API endpoint); else the
+    # MOD-API artefact URL as a last resort.
+    ui = peer.ui_url.replace("{acronym}", quote(acronym, safe="")) if peer.ui_url else None
+    landing = homepage or ui or f"{peer.base_url.rstrip('/')}{peer.mod_path}/artefacts/{quote(acronym, safe='')}"
     return ArtefactRow(
         iri=iri,
         acronym=acronym,

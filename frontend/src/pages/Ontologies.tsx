@@ -8,6 +8,7 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { api, Ontology, OwlProfileFleetEntry, ProfileName, LanguageTier, slugFromIri } from '../lib/api'
 import { endonym } from '../components/LanguagePicker'
 import ResolvableBadge from '../components/ResolvableBadge'
+import FederatedResults from '../components/FederatedResults'
 
 // The secondary tabs (Coverage/OWL Profile/Compare/Reuse — the last two pull the
 // heavier diff/compare code) only render when their tab is active, so lazy-load
@@ -332,6 +333,7 @@ export default function Ontologies() {
 
   const isMobile = useIsMobile()
   const [query, setQuery] = useState('')
+  const [federated, setFederated] = useState(false)
   const [group, setGroup] = useState('')
   const [license, setLicense] = useState('')   // '' = any, 'none' = no license, else an SPDX id
   const [profile, setProfile] = useState<'' | ProfileName>('')
@@ -362,6 +364,14 @@ export default function Ontologies() {
     langs: [...langs],
     sort: sortCol,
     dir: sortDir,
+  })
+  // Federated catalogues: a separate, opt-in query (not threaded through the
+  // infinite local list) that returns only the remote MOD-API "also found in" block.
+  const { data: fedData } = useQuery({
+    queryKey: ['ontologies-federated', query, federated],
+    queryFn: () =>
+      api.ontologies.list(0, 50, query, undefined, undefined, undefined, false, undefined, 'list', { federated: true }),
+    enabled: federated && query.trim().length >= 2,
   })
   const { data: licenseFacetData } = useQuery({
     queryKey: ['license-facets'],
@@ -682,6 +692,12 @@ export default function Ontologies() {
           </button>
         )}
       </div>
+
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer', margin: '-1rem 0 1rem' }}>
+        <input type="checkbox" checked={federated} onChange={e => setFederated(e.target.checked)} />
+        Include federated catalogues
+      </label>
+      {federated && query.trim().length >= 2 && <FederatedResults federated={fedData?.federated} />}
 
       {/* Sort bar */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', marginBottom: '1rem' }}>

@@ -318,3 +318,16 @@ def test_catalogue_status_literal():
         assert CatalogueStatus(id="p", label="P", status=ok).status == ok
     with pytest.raises(ValidationError):
         CatalogueStatus(id="p", label="P", status="weird")
+
+
+def test_ui_url_used_for_landing_when_no_homepage():
+    # A homepage-less artefact's clickable link should use the peer's human-UI URL
+    # template (so it lands on a web page, not an auth-gated MOD-API endpoint),
+    # with {acronym} substituted — not the MOD-API /artefacts fallback.
+    peer = Peer(
+        id="ours", label="OntoExplorer",
+        base_url="https://ontoexplorer.example.org", mod_path="/mod",
+        ui_url="https://agroportal.lirmm.fr/ontologies/{acronym}",
+    )
+    bare = parse_mod(_load("ours_artefacts.jsonld"), peer)[2]  # the homepage-less member
+    assert bare.source_landing_url == "https://agroportal.lirmm.fr/ontologies/bare"
