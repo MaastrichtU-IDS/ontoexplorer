@@ -623,19 +623,24 @@ export default function Ontologies() {
           </button>
         )}
       </div>
+      <div style={{
+        border: '1px solid var(--border)', borderRadius: 'var(--radius)',
+        background: 'var(--bg-secondary)', marginBottom: '1.25rem', overflow: 'hidden',
+      }}>
       <button
         onClick={() => setAdvancedOpen(v => !v)}
+        aria-expanded={advancedOpen}
         style={{
-          display: 'flex', alignItems: 'center', gap: 6, marginBottom: '0.75rem',
-          fontSize: 13, padding: '6px 12px', borderRadius: 'var(--radius)',
-          border: '1px solid var(--border)', background: 'var(--bg-secondary)',
-          color: 'var(--text)', cursor: 'pointer',
+          display: 'flex', alignItems: 'center', gap: 6, width: '100%',
+          fontSize: 13, padding: '8px 12px', textAlign: 'left',
+          border: 'none', background: 'none', color: 'var(--text)', cursor: 'pointer',
         }}
       >
         <span style={{ color: 'var(--text-dim)', width: 10 }}>{advancedOpen ? '▾' : '▸'}</span>
         <span>Advanced options{activeFilterCount > 0 ? ` · ${activeFilterCount} active` : ''}</span>
       </button>
-      {advancedOpen && <>
+      {advancedOpen && (
+      <div style={{ padding: '10px 14px 4px', borderTop: '1px solid var(--border)' }}>
       {/* Group filter chips */}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.6rem' }}>
         <span style={{ fontSize: 11, color: 'var(--text-dim)', marginRight: 2 }}>Group:</span>
@@ -834,7 +839,9 @@ export default function Ontologies() {
           <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>— searching federated catalogues…</span>
         )}
       </div>
-      </>}
+      </div>
+      )}
+      </div>
 
       {/* Sort bar */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', marginBottom: '1rem' }}>
