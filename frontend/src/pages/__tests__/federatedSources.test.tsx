@@ -136,3 +136,13 @@ test('admin Add peer form submits createPeer', async () => {
   fireEvent.click(screen.getByText('Add peer'))
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ peer_id: 'iof', label: 'IOF', base_url: 'https://iof.example.org' }))
 })
+
+test('Browse link de-templates ui_url (no literal {acronym})', async () => {
+  vi.spyOn(api.federation, 'catalogues').mockResolvedValue(overview())
+  renderTab()
+  await screen.findByText('OntoExplorer GitHub Catalogue')
+  const hrefs = screen.getAllByText('Browse ↗').map(el => el.closest('a')!.getAttribute('href'))
+  expect(hrefs).toContain('https://gh.example.org/ontologies') // ui_url template → catalogue page
+  expect(hrefs).toContain('https://data.agroportal.eu')        // ui_url null → base_url fallback
+  hrefs.forEach(h => expect(h).not.toContain('{'))
+})

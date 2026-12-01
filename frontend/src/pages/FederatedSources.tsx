@@ -62,6 +62,28 @@ function httpOnly(url: string | null): string | null {
   return url && /^https?:\/\//i.test(url) ? url : null
 }
 
+/**
+ * A URL that opens the catalogue's own browse page.
+ *
+ * `ui_url` is a per-artefact template (e.g. `https://host/ontologies/{acronym}`),
+ * so linking to it verbatim lands on a broken `…/{acronym}` URL. Drop the path
+ * segment that carries the placeholder to get the catalogue page itself
+ * (`https://host/ontologies`). `base_url` can be a different host (AgroPortal's
+ * MOD-API is data.agroportal.eu while its UI is agroportal.lirmm.fr), so prefer
+ * the de-templated ui_url and only fall back to base_url when there's no ui_url.
+ */
+function browseUrl(ui_url: string | null, base_url: string | null): string | null {
+  if (ui_url && /^https?:\/\//i.test(ui_url)) {
+    const brace = ui_url.indexOf('{')
+    if (brace < 0) return ui_url
+    const cut = ui_url.lastIndexOf('/', brace)
+    // Keep everything before the placeholder segment, but never slice into the
+    // scheme's "https://" (its slashes sit around index 6–8).
+    return cut > 8 ? ui_url.slice(0, cut) : ui_url.slice(0, brace)
+  }
+  return httpOnly(base_url)
+}
+
 const chip = (extra?: React.CSSProperties): React.CSSProperties => ({
   fontSize: 10.5, padding: '1.5px 7px', borderRadius: 20, whiteSpace: 'nowrap',
   border: '1px solid var(--border)', color: 'var(--text-dim)', background: 'var(--bg-secondary)',
@@ -87,7 +109,7 @@ interface AdminControls {
 function Card({ c, onBrowse, admin }: { c: CatalogueOverview; onBrowse: (id: string) => void; admin?: AdminControls }) {
   const isLocal = c.kind === 'local'
   const h = health(c)
-  const open = httpOnly(c.ui_url) ?? httpOnly(c.base_url)
+  const open = browseUrl(c.ui_url, c.base_url)
   return (
     <div style={{
       background: isLocal ? 'var(--bg-secondary)' : 'var(--bg)',
@@ -136,7 +158,7 @@ function Card({ c, onBrowse, admin }: { c: CatalogueOverview; onBrowse: (id: str
           {isLocal ? 'Browse all' : 'Search this source →'}
         </button>
         {!isLocal && open && (
-          <a style={btn()} href={open} target="_blank" rel="noopener noreferrer">Open ↗</a>
+          <a style={btn()} href={open} target="_blank" rel="noopener noreferrer" title={`Browse ${c.label} on its own site`}>Browse ↗</a>
         )}
       </div>
 
