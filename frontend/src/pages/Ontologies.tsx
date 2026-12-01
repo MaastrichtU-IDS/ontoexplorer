@@ -581,6 +581,31 @@ export default function Ontologies() {
         </Suspense>
       )}
       {tab === 'list' && <>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 8,
+        background: 'var(--bg-secondary)', border: '1px solid var(--border)',
+        borderRadius: 'var(--radius)', padding: '8px 12px', marginBottom: '0.75rem',
+      }}>
+        <span style={{ color: 'var(--text-dim)' }}>⌕</span>
+        <input
+          type="text"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          placeholder="Filter by name, IRI, or description…"
+          style={{
+            flex: 1, background: 'none', border: 'none',
+            color: 'var(--text)', fontSize: 'var(--font-size-base)', outline: 'none',
+          }}
+        />
+        {query && (
+          <button
+            onClick={() => setQuery('')}
+            style={{ color: 'var(--text-dim)', fontSize: 12, padding: '2px 6px' }}
+          >
+            ✕
+          </button>
+        )}
+      </div>
       <button
         onClick={() => setAdvancedOpen(v => !v)}
         style={{
@@ -793,32 +818,6 @@ export default function Ontologies() {
         )}
       </div>
       </>}
-
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: 8,
-        background: 'var(--bg-secondary)', border: '1px solid var(--border)',
-        borderRadius: 'var(--radius)', padding: '8px 12px', marginBottom: '1.5rem',
-      }}>
-        <span style={{ color: 'var(--text-dim)' }}>⌕</span>
-        <input
-          type="text"
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="Filter by name, IRI, or description…"
-          style={{
-            flex: 1, background: 'none', border: 'none',
-            color: 'var(--text)', fontSize: 'var(--font-size-base)', outline: 'none',
-          }}
-        />
-        {query && (
-          <button
-            onClick={() => setQuery('')}
-            style={{ color: 'var(--text-dim)', fontSize: 12, padding: '2px 6px' }}
-          >
-            ✕
-          </button>
-        )}
-      </div>
 
       {/* Sort bar */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', marginBottom: '1rem' }}>
