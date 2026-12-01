@@ -1,15 +1,5 @@
 import type { FederatedBlock } from '../lib/api'
-
-// source_landing_url is an UNTRUSTED remote value: only http(s) may become an href.
-function safeHttp(u?: string | null): string | null {
-  if (!u) return null
-  try {
-    const p = new URL(u)
-    return p.protocol === 'http:' || p.protocol === 'https:' ? u : null
-  } catch {
-    return null
-  }
-}
+import { safeHttp } from '../lib/safeUrl'
 
 // "Also found in other catalogues": remote MOD-API rows, kept structurally
 // separate from the local (navigable) catalogue. Each row links OUT to the

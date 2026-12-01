@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Home from '../Home'
 import FederatedResults from '../../components/FederatedResults'
 import { api, type FederatedBlock } from '../../lib/api'
+import { safeHttp } from '../../lib/safeUrl'
 
 vi.mock('../../hooks/useSearch', () => ({ useGlobalSearch: () => ({ data: undefined }) }))
 vi.mock('../../hooks/useOntologies', () => ({ useOntologies: () => ({ ontologies: [] }) }))
@@ -135,5 +136,36 @@ describe('Home federation toggle', () => {
     expect(await screen.findByText(/Also found in other catalogues/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Crop Ontology/i })).toHaveAttribute('target', '_blank')
     spy.mockRestore()
+  })
+
+  test('local results render while the federated request is still pending', async () => {
+    const LOCAL = {
+      id: 'o1', iri: 'http://example.org/local', shortname: 'LOCALONTO', label: 'Local Crop Thing',
+    }
+    const spy = vi.spyOn(api.ontologies, 'list').mockImplementation(((...args: unknown[]) => {
+      const opts = args[9] as { federated?: boolean } | undefined
+      if (opts?.federated) return new Promise(() => {})  // a peer that never answers
+      return Promise.resolve({ ontologies: [LOCAL], offset: 0, limit: 50, total: 1 })
+    }) as never)
+    renderHome()
+    fireEvent.click(screen.getByLabelText(/Include federated catalogues/i))
+    fireEvent.change(screen.getByPlaceholderText(/Search ontologies by name/i), { target: { value: 'crop' } })
+    expect(await screen.findByText('Local Crop Thing')).toBeInTheDocument()
+    expect(screen.getByText(/Searching other catalogues/i)).toBeInTheDocument()
+    expect(spy.mock.calls.some(c => (c[9] as { federated?: boolean } | undefined)?.federated === true)).toBe(true)
+    expect(spy.mock.calls.some(c => !(c[9] as { federated?: boolean } | undefined)?.federated)).toBe(true)
+    spy.mockRestore()
+  })
+})
+
+describe('safeHttp', () => {
+  test('keeps http and https URLs', () => {
+    expect(safeHttp('http://example.org/a')).toBe('http://example.org/a')
+    expect(safeHttp('https://example.org/a')).toBe('https://example.org/a')
+  })
+  test('rejects other schemes, junk and empty values', () => {
+    for (const u of ['javascript:alert(1)', 'data:text/html,x', 'ftp://example.org', 'not a url', '', null, undefined]) {
+      expect(safeHttp(u)).toBeNull()
+    }
   })
 })
