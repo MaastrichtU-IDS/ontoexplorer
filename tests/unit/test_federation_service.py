@@ -289,3 +289,22 @@ async def test_cached_empty_is_served_as_empty(monkeypatch, fake_redis):
     rows, statuses = await service.federated_artefacts("X", set(), [p])
     assert calls == [] and rows == []
     assert statuses[0].status == "empty" and statuses[0].count == 0
+
+
+async def test_results_reranked_by_relevance_across_peers(monkeypatch, fake_redis):
+    # A peer that ignores ?q and returns non-matching rows FIRST must not bury the
+    # real matches from a later peer: the combined rows are re-ranked by relevance.
+    noise = _peer("noise")   # first peer, rows whose title/acronym do NOT contain q
+    match = _peer("match")   # second peer, rows whose title/acronym DO contain q
+
+    async def noise_rows(peer, q, limit):
+        return [_row(peer, 1), _row(peer, 2)]
+
+    async def match_rows(peer, q, limit):
+        return [_row(peer, 1)]
+
+    _patch_client(monkeypatch, {"noise": noise_rows, "match": match_rows})
+    rows, _ = await service.federated_artefacts("match", set(), [noise, match])
+    # The 'match' peer's row (acronym "match1"/title "match onto 1" contain "match")
+    # ranks ahead of the two non-matching 'noise' rows, despite 'noise' being first.
+    assert [r.source.id for r in rows] == ["match", "noise", "noise"]
