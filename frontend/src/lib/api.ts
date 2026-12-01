@@ -1522,7 +1522,7 @@ export interface FederatedBlock {
 }
 
 // GET /federation/catalogues — the directory behind the /ontologies Sources tab.
-export type CatalogueStatus = 'local' | 'ok' | 'empty' | 'timeout' | 'error' | 'unauthorized'
+export type CatalogueStatus = 'local' | 'ok' | 'empty' | 'timeout' | 'error' | 'unauthorized' | 'disabled'
 
 export interface CatalogueOverview {
   id: string
@@ -1546,6 +1546,27 @@ export interface CataloguesOverview {
   peers_responding: number
   reachable_total: number
   federation_enabled: boolean
+}
+
+// Admin peer management (Phase 2). auth_secret_ref is an env-var NAME, never a secret.
+export interface FederationPeerInput {
+  peer_id: string
+  label: string
+  base_url: string
+  mod_path?: string
+  adapter?: string
+  ui_url?: string | null
+  timeout_ms?: number
+  enabled?: boolean
+  auth_kind?: string | null
+  auth_secret_ref?: string | null
+  auth_name?: string | null
+}
+
+export interface FederationPeerAdmin extends FederationPeerInput {
+  managed_by: 'db'
+  created_by: string | null
+  created_at: string | null
 }
 
 export const api = {
@@ -1892,6 +1913,14 @@ export const api = {
   federation: {
     // The catalogues directory (local + federated peers, with health + counts).
     catalogues: () => request<CataloguesOverview>('/federation/catalogues'),
+    // Admin peer CRUD (DB peers of the hybrid roster).
+    listPeers: () => request<{ peers: FederationPeerAdmin[] }>('/federation/peers'),
+    createPeer: (body: FederationPeerInput) =>
+      request<FederationPeerAdmin>('/federation/peers', { method: 'POST', body: JSON.stringify(body) }),
+    updatePeer: (peerId: string, body: Partial<FederationPeerInput>) =>
+      request<FederationPeerAdmin>(`/federation/peers/${encodeURIComponent(peerId)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    deletePeer: (peerId: string) =>
+      request<void>(`/federation/peers/${encodeURIComponent(peerId)}`, { method: 'DELETE' }),
   },
 
   // Dashboard-selectable reasoner profiles (non-archived). Admin CRUD lives under api.admin.

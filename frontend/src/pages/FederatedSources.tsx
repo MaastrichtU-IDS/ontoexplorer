@@ -1,5 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
-import { api, type CatalogueOverview } from '../lib/api'
+import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, type CatalogueOverview, type FederationPeerInput } from '../lib/api'
+import { useAuth } from '../hooks/useAuth'
 
 /**
  * The "Sources" tab of /ontologies: a directory of the federation — the local
@@ -76,7 +78,13 @@ const btn = (primary?: boolean): React.CSSProperties => ({
   fontWeight: primary ? 600 : 400,
 })
 
-function Card({ c, onBrowse }: { c: CatalogueOverview; onBrowse: (id: string) => void }) {
+interface AdminControls {
+  busy: boolean
+  onToggle: () => void
+  onRemove: () => void
+}
+
+function Card({ c, onBrowse, admin }: { c: CatalogueOverview; onBrowse: (id: string) => void; admin?: AdminControls }) {
   const isLocal = c.kind === 'local'
   const h = health(c)
   const open = httpOnly(c.ui_url) ?? httpOnly(c.base_url)
@@ -131,16 +139,114 @@ function Card({ c, onBrowse }: { c: CatalogueOverview; onBrowse: (id: string) =>
           <a style={btn()} href={open} target="_blank" rel="noopener noreferrer">Open ↗</a>
         )}
       </div>
+
+      {admin && c.managed_by === 'db' && (
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center', marginTop: 12, paddingTop: 11, borderTop: '1px dashed var(--border)' }}>
+          <span style={{ fontSize: 10.5, color: 'var(--text-dim)', marginRight: 2 }}>DB peer:</span>
+          <button style={{ ...btn(!c.enabled), fontSize: 11.5, padding: '4px 9px' }} disabled={admin.busy} onClick={admin.onToggle}>
+            {c.enabled ? 'Disable' : 'Enable'}
+          </button>
+          <button style={{ ...btn(), fontSize: 11.5, padding: '4px 9px', color: 'var(--od-red, #c0392b)' }} disabled={admin.busy} onClick={admin.onRemove}>
+            Remove
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const inputStyle: React.CSSProperties = {
+  fontSize: 12.5, padding: '6px 9px', borderRadius: 6, border: '1px solid var(--border)',
+  background: 'var(--bg-secondary)', color: 'var(--text)', width: '100%',
+}
+
+function AddPeerForm({ busy, onCancel, onSubmit }: { busy: boolean; onCancel: () => void; onSubmit: (b: FederationPeerInput) => void }) {
+  const [f, setF] = useState<Record<string, string>>({
+    peer_id: '', label: '', base_url: '', mod_path: '/mod', adapter: 'mod', ui_url: '',
+    auth_kind: '', auth_secret_ref: '', auth_name: '',
+  })
+  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value })
+  const field = (label: string, node: React.ReactNode, hint?: string) => (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+      <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{label}</span>
+      {node}
+      {hint && <span style={{ fontSize: 10.5, color: 'var(--text-dim)' }}>{hint}</span>}
+    </label>
+  )
+  const submit = () => {
+    const body: FederationPeerInput = {
+      peer_id: f.peer_id.trim(), label: f.label.trim(), base_url: f.base_url.trim(),
+      mod_path: f.mod_path || '/mod', adapter: f.adapter || 'mod',
+      ui_url: f.ui_url.trim() || null,
+    }
+    if (f.auth_kind) {
+      body.auth_kind = f.auth_kind
+      body.auth_secret_ref = f.auth_secret_ref.trim() || null
+      if (f.auth_kind === 'apikey_param') body.auth_name = f.auth_name.trim() || null
+    }
+    onSubmit(body)
+  }
+  const ready = f.peer_id.trim() && f.label.trim() && f.base_url.trim()
+  return (
+    <div style={{ border: '1px solid var(--accent)', borderRadius: 'var(--radius)', background: 'var(--bg-secondary)', padding: 16, marginBottom: 14 }}>
+      <h4 style={{ margin: '0 0 12px', fontSize: 14 }}>Add federated peer</h4>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 11 }}>
+        {field('Label', <input style={inputStyle} value={f.label} onChange={set('label')} placeholder="Industry Ontology Library" />)}
+        {field('Peer id (slug)', <input style={inputStyle} value={f.peer_id} onChange={set('peer_id')} placeholder="iof-library" />)}
+        {field('Base URL', <input style={inputStyle} value={f.base_url} onChange={set('base_url')} placeholder="https://ontologies.example.org" />, 'https only · validated against the SSRF guard')}
+        {field('MOD-API path', <input style={inputStyle} value={f.mod_path} onChange={set('mod_path')} />)}
+        {field('Adapter', (
+          <select style={inputStyle} value={f.adapter} onChange={set('adapter')}>
+            <option value="mod">mod (OntoExplorer)</option>
+            <option value="dcat2">dcat2 (AgroPortal-style)</option>
+          </select>
+        ))}
+        {field('UI URL template (optional)', <input style={inputStyle} value={f.ui_url} onChange={set('ui_url')} placeholder="https://…/ontologies/{acronym}" />)}
+        {field('Auth (optional)', (
+          <select style={inputStyle} value={f.auth_kind} onChange={set('auth_kind')}>
+            <option value="">none</option>
+            <option value="apikey_header">apikey header</option>
+            <option value="apikey_param">apikey query-param</option>
+          </select>
+        ))}
+        {f.auth_kind && field('Secret env-var name', <input style={inputStyle} value={f.auth_secret_ref} onChange={set('auth_secret_ref')} placeholder="IOF_API_KEY" />, 'names an env var (Vault→VSO) — the token never touches the DB')}
+        {f.auth_kind === 'apikey_param' && field('Query-param name', <input style={inputStyle} value={f.auth_name} onChange={set('auth_name')} placeholder="apikey" />)}
+      </div>
+      <div style={{ display: 'flex', gap: 8, marginTop: 13 }}>
+        <button style={btn(true)} disabled={busy || !ready} onClick={submit}>{busy ? 'Adding…' : 'Add peer'}</button>
+        <button style={btn()} disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
     </div>
   )
 }
 
 export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) => void }) {
+  const { user } = useAuth()
+  const isAdmin = !!user?.is_admin
+  const qc = useQueryClient()
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
   const { data, isLoading, isError } = useQuery({
     queryKey: ['federation-catalogues'],
     queryFn: () => api.federation.catalogues(),
     staleTime: 60_000,
   })
+
+  const refresh = () => qc.invalidateQueries({ queryKey: ['federation-catalogues'] })
+  async function run<T>(id: string, fn: () => Promise<T>) {
+    setBusyId(id); setErr(null)
+    try { await fn(); await refresh() }
+    catch (e) { setErr(e instanceof Error ? e.message : 'Request failed') }
+    finally { setBusyId(null) }
+  }
+  const toggle = (c: CatalogueOverview) => run(c.id, () => api.federation.updatePeer(c.id, { enabled: !c.enabled }))
+  const remove = (c: CatalogueOverview) => {
+    if (typeof window !== 'undefined' && !window.confirm(`Remove federated peer "${c.label}"?`)) return
+    run(c.id, () => api.federation.deletePeer(c.id))
+  }
+  const create = (body: FederationPeerInput) => run('__new__', async () => { await api.federation.createPeer(body); setAdding(false) })
 
   if (isLoading) return <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Probing catalogues…</p>
   if (isError || !data) return <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Could not load the catalogues overview.</p>
@@ -181,11 +287,23 @@ export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) 
         {local.map(c => <Card key={c.id} c={c} onBrowse={onBrowse} />)}
       </div>
 
-      {data.federation_enabled && peers.length > 0 && <>
-        <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)', fontWeight: 600, margin: '24px 0 10px' }}>Federated catalogues</div>
-        <div style={gridStyle}>
-          {peers.map(c => <Card key={c.id} c={c} onBrowse={onBrowse} />)}
+      {data.federation_enabled && (peers.length > 0 || isAdmin) && <>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '24px 0 10px' }}>
+          <span style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)', fontWeight: 600 }}>Federated catalogues</span>
+          {isAdmin && !adding && (
+            <button style={{ ...btn(), fontSize: 12.5, color: 'var(--accent)', borderColor: 'var(--accent)' }} onClick={() => { setErr(null); setAdding(true) }}>+ Add peer</button>
+          )}
         </div>
+        {err && <div style={{ fontSize: 12.5, color: 'var(--od-red, #c0392b)', marginBottom: 10 }}>{err}</div>}
+        {isAdmin && adding && <AddPeerForm busy={busyId === '__new__'} onCancel={() => setAdding(false)} onSubmit={create} />}
+        {peers.length > 0 && (
+          <div style={gridStyle}>
+            {peers.map(c => (
+              <Card key={c.id} c={c} onBrowse={onBrowse}
+                admin={isAdmin ? { busy: busyId === c.id, onToggle: () => toggle(c), onRemove: () => remove(c) } : undefined} />
+            ))}
+          </div>
+        )}
       </>}
 
       {!data.federation_enabled && (

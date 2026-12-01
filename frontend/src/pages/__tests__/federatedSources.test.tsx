@@ -3,6 +3,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import FederatedSources from '../FederatedSources'
 import { api, type CataloguesOverview } from '../../lib/api'
 
+const h = vi.hoisted(() => ({ user: null as { is_admin?: boolean } | null }))
+vi.mock('../../hooks/useAuth', () => ({
+  useAuth: () => ({ user: h.user, isAuthenticated: !!h.user, isLoading: false }),
+}))
+
 function overview(over: Partial<CataloguesOverview> = {}): CataloguesOverview {
   return {
     catalogues: [
@@ -33,7 +38,17 @@ function renderTab(onBrowse = vi.fn()) {
   return onBrowse
 }
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); h.user = null })
+
+function withDbPeer(): CataloguesOverview {
+  const o = overview()
+  o.catalogues.push({
+    id: 'iof', label: 'Industry Ontology Library', kind: 'federated', managed_by: 'db',
+    adapter: 'mod', type_label: 'MOD-API', base_url: 'https://iof.example.org', ui_url: null,
+    enabled: true, status: 'ok', took_ms: 60, total: 64, checked_at: new Date().toISOString(),
+  })
+  return o
+}
 
 test('renders local + federated cards with counts and health', async () => {
   vi.spyOn(api.federation, 'catalogues').mockResolvedValue(overview())
@@ -77,4 +92,47 @@ test('federation disabled shows only the local card + a note', async () => {
   await screen.findByText(/Federation is disabled/)
   expect(screen.queryByText('OntoExplorer GitHub Catalogue')).not.toBeInTheDocument()
   expect(screen.getByText('1,913')).toBeInTheDocument()
+})
+
+test('non-admin sees no admin controls', async () => {
+  vi.spyOn(api.federation, 'catalogues').mockResolvedValue(withDbPeer())
+  renderTab()
+  await screen.findByText('Industry Ontology Library')
+  expect(screen.queryByText('+ Add peer')).not.toBeInTheDocument()
+  expect(screen.queryByText('Disable')).not.toBeInTheDocument()
+})
+
+test('admin sees Add peer + per-DB-peer Disable/Remove', async () => {
+  h.user = { is_admin: true }
+  vi.spyOn(api.federation, 'catalogues').mockResolvedValue(withDbPeer())
+  renderTab()
+  await screen.findByText('Industry Ontology Library')
+  expect(screen.getByText('+ Add peer')).toBeInTheDocument()
+  // DB peer gets management controls; config peers (GitHub/AgroPortal) do not
+  expect(screen.getByText('Disable')).toBeInTheDocument()
+  expect(screen.getByText('Remove')).toBeInTheDocument()
+})
+
+test('admin Disable calls updatePeer(enabled:false)', async () => {
+  h.user = { is_admin: true }
+  vi.spyOn(api.federation, 'catalogues').mockResolvedValue(withDbPeer())
+  const upd = vi.spyOn(api.federation, 'updatePeer').mockResolvedValue({} as never)
+  renderTab()
+  await screen.findByText('Industry Ontology Library')
+  fireEvent.click(screen.getByText('Disable'))
+  expect(upd).toHaveBeenCalledWith('iof', { enabled: false })
+})
+
+test('admin Add peer form submits createPeer', async () => {
+  h.user = { is_admin: true }
+  vi.spyOn(api.federation, 'catalogues').mockResolvedValue(overview())
+  const create = vi.spyOn(api.federation, 'createPeer').mockResolvedValue({} as never)
+  renderTab()
+  await screen.findByText('+ Add peer')
+  fireEvent.click(screen.getByText('+ Add peer'))
+  fireEvent.change(screen.getByPlaceholderText('Industry Ontology Library'), { target: { value: 'IOF' } })
+  fireEvent.change(screen.getByPlaceholderText('iof-library'), { target: { value: 'iof' } })
+  fireEvent.change(screen.getByPlaceholderText('https://ontologies.example.org'), { target: { value: 'https://iof.example.org' } })
+  fireEvent.click(screen.getByText('Add peer'))
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ peer_id: 'iof', label: 'IOF', base_url: 'https://iof.example.org' }))
 })

@@ -31,6 +31,7 @@ class FakeSettings:
     federation_enabled = True
     federation_fanout_timeout_ms = 8000
     federation_cache_ttl_s = 300
+    federation_overview_cache_ttl_s = 900
 
 
 @pytest.fixture
@@ -158,3 +159,26 @@ async def test_overview_caches_probe(env, monkeypatch):
     out2 = await catalogues.catalogues_overview(0, peers=[peer])
     assert n["hits"] == 1  # second call served from the Redis cache
     assert out1["catalogues"][1]["total"] == out2["catalogues"][1]["total"] == 3
+
+
+async def test_overview_managed_lists_disabled_without_probing(env, monkeypatch):
+    from ontoexplorer.modules.federation.config import ManagedPeer
+    good, off = _peer("good"), _peer("off", adapter="dcat2")
+
+    async def good_h(peer, url):
+        return {"@context": {"hydra": "http://www.w3.org/ns/hydra/core#"},
+                "@graph": [{"@type": "hydra:Collection", "hydra:totalItems": 9}]}
+
+    _patch_probe(monkeypatch, {"good": good_h})  # 'off' must never be probed
+    managed = [ManagedPeer(good, enabled=True, managed_by="config"),
+               ManagedPeer(off, enabled=False, managed_by="db")]
+    out = await catalogues.catalogues_overview(100, managed=managed)
+
+    by = {c["id"]: c for c in out["catalogues"]}
+    assert by["good"]["status"] == "ok" and by["good"]["total"] == 9 and by["good"]["managed_by"] == "config"
+    assert by["off"]["status"] == "disabled" and by["off"]["enabled"] is False
+    assert by["off"]["total"] is None and by["off"]["managed_by"] == "db"
+    # only enabled peers are probed/counted; disabled ones are listed, not counted
+    assert out["peers_total"] == 1
+    assert out["peers_responding"] == 1
+    assert out["reachable_total"] == 100 + 9
