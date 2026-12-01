@@ -18,9 +18,10 @@ const OwlProfile = lazy(() => import('./OwlProfile'))
 const Compare = lazy(() => import('./Compare'))
 const Reuse = lazy(() => import('./Reuse').then(m => ({ default: m.Reuse })))
 const Fair = lazy(() => import('./Fair'))
+const FederatedSources = lazy(() => import('./FederatedSources'))
 
-type Tab = 'list' | 'coverage' | 'profiles' | 'compare' | 'reuse' | 'fair'
-const TAB_VALUES: Tab[] = ['list', 'coverage', 'profiles', 'compare', 'reuse', 'fair']
+type Tab = 'list' | 'coverage' | 'profiles' | 'compare' | 'reuse' | 'fair' | 'sources'
+const TAB_VALUES: Tab[] = ['list', 'coverage', 'profiles', 'compare', 'reuse', 'fair', 'sources']
 const TAB_LABELS: Record<Tab, string> = {
   list:        'List',
   coverage:    'Coverage',
@@ -28,6 +29,7 @@ const TAB_LABELS: Record<Tab, string> = {
   compare:     'Compare',
   reuse:       'Reuse',
   fair:        'FAIR',
+  sources:     'Sources',
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -399,6 +401,14 @@ export default function Ontologies() {
     else params.set('tab', next)
     setSearchParams(params)
   }
+  // From the Sources tab: show the List tab filtered to one catalogue. 'local' shows
+  // this instance; a peer id scopes to that federated catalogue (federated results
+  // load once the viewer types a query — the search box is focused to invite that).
+  function browseSource(id: string) {
+    setRepos(new Set([id]))
+    setAdvancedOpen(true)
+    setTab('list')
+  }
 
   const isMobile = useIsMobile()
   const [query, setQuery] = useState('')
@@ -584,6 +594,7 @@ export default function Ontologies() {
           {tab === 'compare' && <Compare />}
           {tab === 'reuse' && <Reuse />}
           {tab === 'fair' && <Fair />}
+          {tab === 'sources' && <FederatedSources onBrowse={browseSource} />}
         </Suspense>
       )}
       {tab === 'list' && <>

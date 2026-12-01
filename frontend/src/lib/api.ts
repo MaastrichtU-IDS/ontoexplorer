@@ -1521,6 +1521,33 @@ export interface FederatedBlock {
   results: FederatedResult[]
 }
 
+// GET /federation/catalogues — the directory behind the /ontologies Sources tab.
+export type CatalogueStatus = 'local' | 'ok' | 'empty' | 'timeout' | 'error' | 'unauthorized'
+
+export interface CatalogueOverview {
+  id: string
+  label: string
+  kind: 'local' | 'federated'
+  managed_by: 'config' | 'db'
+  adapter: string | null
+  type_label: string | null
+  base_url: string | null
+  ui_url: string | null
+  enabled: boolean
+  status: CatalogueStatus
+  took_ms: number
+  total: number | null
+  checked_at: string | null
+}
+
+export interface CataloguesOverview {
+  catalogues: CatalogueOverview[]
+  peers_total: number
+  peers_responding: number
+  reachable_total: number
+  federation_enabled: boolean
+}
+
 export const api = {
   entities: {
     list: (p: EntityListParams) =>
@@ -1860,6 +1887,11 @@ export const api = {
 
   reasoners: {
     list: () => request<ReasonerInfo[]>('/reasoners'),
+  },
+
+  federation: {
+    // The catalogues directory (local + federated peers, with health + counts).
+    catalogues: () => request<CataloguesOverview>('/federation/catalogues'),
   },
 
   // Dashboard-selectable reasoner profiles (non-archived). Admin CRUD lives under api.admin.
