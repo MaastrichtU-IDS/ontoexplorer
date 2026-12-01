@@ -396,7 +396,8 @@ export default function Ontologies() {
 
   const isMobile = useIsMobile()
   const [query, setQuery] = useState('')
-  const [federated, setFederated] = useState(false)
+  // Repository filter: 'all' = every source; 'local' (default) = this instance only.
+  const [repos, setRepos] = useState<Set<string>>(new Set(['local']))
   const [group, setGroup] = useState('')
   const [license, setLicense] = useState('')   // '' = any, 'none' = no license, else an SPDX id
   const [profile, setProfile] = useState<'' | ProfileName>('')
@@ -406,8 +407,6 @@ export default function Ontologies() {
   // All filter-chip groups (Group, Expressivity, License, Language, Source) live
   // behind one "Advanced options" toggle, collapsed by default at every width.
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  // Source filter (multi-select): empty = all sources. 'local' = this instance.
-  const [sources, setSources] = useState<Set<string>>(new Set())
   const [sortCol, setSortCol] = useState<SortCol>('name')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
   const reuses = searchParams.get('reuses') ?? undefined
@@ -430,26 +429,36 @@ export default function Ontologies() {
     sort: sortCol,
     dir: sortDir,
   })
-  // Federated catalogues: a separate, opt-in query (not threaded through the
-  // infinite local list) that returns only the remote MOD-API "also found in" block.
+  // Federated fan-out: fetched whenever there's a query — so the Repository filter can
+  // list the catalogues that answered — but the Repository filter controls which
+  // sources are actually SHOWN (default: this instance only, no checkbox needed).
+  const fedEnabled = query.trim().length >= 2
   const { data: fedData } = useQuery({
-    queryKey: ['ontologies-federated', query, federated],
+    queryKey: ['ontologies-federated', query],
     queryFn: () =>
       api.ontologies.list(0, 50, query, undefined, undefined, undefined, false, undefined, 'list', { federated: true }),
-    enabled: federated && query.trim().length >= 2,
+    enabled: fedEnabled,
   })
-  // Federated results are integrated into the SAME list as local ontologies (not a
-  // separate block), each tagged with its source. Active only with the master
-  // toggle on and a query present.
-  const fedActive = federated && query.trim().length >= 2
-  const fedResults: FederatedResult[] = fedActive ? (fedData?.federated?.results ?? []) : []
-  const fedCatalogues = fedActive ? (fedData?.federated?.catalogues ?? []) : []
-  // Source filter options: this instance plus every federated catalogue that answered.
-  const sourceOptions = [{ id: 'local', label: 'OntoExplorer' }, ...fedCatalogues.map(c => ({ id: c.id, label: c.label }))]
-  const showLocal = sources.size === 0 || sources.has('local')
-  const fedRows = fedResults.filter(r => sources.size === 0 || sources.has(r.source.id))
+  const fedResults: FederatedResult[] = fedEnabled ? (fedData?.federated?.results ?? []) : []
+  const fedCatalogues = fedEnabled ? (fedData?.federated?.catalogues ?? []) : []
+  // Repository filter options: All, this instance, then the federated catalogues that
+  // answered — GitHub catalogue ordered first (right after OntoExplorer).
+  const orderedCats = [...fedCatalogues].sort(
+    (a, b) => (a.id === 'github-catalogue' ? 0 : 1) - (b.id === 'github-catalogue' ? 0 : 1),
+  )
+  const repoOptions = [
+    { id: 'all', label: 'All' },
+    { id: 'local', label: 'OntoExplorer' },
+    ...orderedCats.map(c => ({ id: c.id, label: c.label })),
+  ]
+  const showAll = repos.has('all')
+  const showLocal = showAll || repos.has('local')
+  const fedRows = fedResults.filter(r => showAll || repos.has(r.source.id))
+  // Show per-row source chips only when more than one source is in view.
+  const showSourceChips = showAll || fedRows.length > 0
+  const repoFilterActive = !(repos.size === 1 && repos.has('local'))  // non-default
   // Combined render list: federated matches first (the cross-catalogue hits for this
-  // query), then the local catalogue page. The source filter narrows either side.
+  // query), then the local catalogue page. The Repository filter narrows either side.
   const items: ListItem[] = [
     ...fedRows.map((r): ListItem => ({ kind: 'fed', r })),
     ...(showLocal ? ontologies.map((o): ListItem => ({ kind: 'local', o })) : []),
@@ -465,7 +474,7 @@ export default function Ontologies() {
   const noneLicenseCount = licenseFacets.find(f => f.license === 'none')?.count ?? 0
   const topLicenses = licenseFacets.filter(f => f.license !== 'none').slice(0, 7)
   const activeFilterCount =
-    (group ? 1 : 0) + (license ? 1 : 0) + (profile ? 1 : 0) + (language ? 1 : 0) + langs.size + sources.size
+    (group ? 1 : 0) + (license ? 1 : 0) + (profile ? 1 : 0) + (language ? 1 : 0) + langs.size + (repoFilterActive ? 1 : 0)
   const repoLangs = useRepositoryLanguages()
   const { data: profileFleet } = useQuery({
     queryKey: ['owl-profile', 'fleet'],
@@ -486,11 +495,13 @@ export default function Ontologies() {
     })
   }
 
-  function toggleSource(id: string) {
-    setSources(prev => {
+  function toggleRepo(id: string) {
+    setRepos(prev => {
+      if (id === 'all') return new Set(['all'])
       const next = new Set(prev)
+      next.delete('all')                       // picking a specific repo clears "All"
       next.has(id) ? next.delete(id) : next.add(id)
-      return next
+      return next.size === 0 ? new Set(['local']) : next   // never empty
     })
   }
 
@@ -753,17 +764,18 @@ export default function Ontologies() {
         )
       })()}
 
-      {/* Source filter chips — this instance plus any federated catalogue that
-          answered. Multi-select; none selected = all sources. */}
+      {/* Repository filter chips — "All", this instance, then each federated catalogue
+          that answered. Default is OntoExplorer (this instance); pick others or All to
+          pull in federated catalogues. */}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
-        <span style={{ fontSize: 11, color: 'var(--text-dim)', marginRight: 2 }}>Source:</span>
-        {sourceOptions.map(s => {
-          const active = sources.has(s.id)
+        <span style={{ fontSize: 11, color: 'var(--text-dim)', marginRight: 2 }}>Repository:</span>
+        {repoOptions.map(s => {
+          const active = s.id === 'all' ? showAll : repos.has(s.id)
           return (
             <button
               key={s.id}
-              onClick={() => toggleSource(s.id)}
-              title={s.id === 'local' ? 'This catalogue' : `Federated: ${s.label}`}
+              onClick={() => toggleRepo(s.id)}
+              title={s.id === 'all' ? 'All repositories' : s.id === 'local' ? 'This catalogue' : `Federated: ${s.label}`}
               style={{
                 fontSize: 12, padding: '4px 12px', borderRadius: 20, border: '1px solid',
                 borderColor: active ? 'var(--accent)' : 'var(--border)', cursor: 'pointer',
@@ -776,10 +788,8 @@ export default function Ontologies() {
             </button>
           )
         })}
-        {!federated && (
-          <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-            — turn on “Include federated catalogues” for more sources
-          </span>
+        {fedEnabled && fedCatalogues.length === 0 && (
+          <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>— searching federated catalogues…</span>
         )}
       </div>
       </>}
@@ -809,11 +819,6 @@ export default function Ontologies() {
           </button>
         )}
       </div>
-
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer', margin: '0 0 1rem' }}>
-        <input type="checkbox" checked={federated} onChange={e => setFederated(e.target.checked)} />
-        Include federated catalogues
-      </label>
 
       {/* Sort bar */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', marginBottom: '1rem' }}>
@@ -847,14 +852,14 @@ export default function Ontologies() {
         <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Loading…</p>
       ) : items.length === 0 ? (
         <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>
-          {(query || group || profile || reuses || federated) ? 'No ontologies match your filter.' : 'No ontologies loaded yet.'}
+          {(query || group || profile || reuses || repoFilterActive) ? 'No ontologies match your filter.' : 'No ontologies loaded yet.'}
         </p>
       ) : (
         <>
           <p style={{ color: 'var(--text-dim)', fontSize: 11, margin: '0 0 0.5rem' }}>
             {showLocal && `${(total ?? ontologies.length)} ontolog${(total ?? ontologies.length) === 1 ? 'y' : 'ies'}`}
             {fedRows.length > 0 && `${showLocal ? ' · ' : ''}${fedRows.length} from other catalogue${fedRows.length === 1 ? '' : 's'}`}
-            {showLocal && (query || group || profile || reuses || langs.size > 0 || sources.size > 0) && ' matching filter'}
+            {showLocal && (query || group || profile || reuses || langs.size > 0 || repoFilterActive) && ' matching filter'}
           </p>
           <div ref={listRef} style={{ position: 'relative', height: rowVirtualizer.getTotalSize(), width: '100%' }}>
             {virtualItems.map(vi => {
@@ -871,7 +876,7 @@ export default function Ontologies() {
                 >
                   {it.kind === 'fed'
                     ? <FederatedRow r={it.r} />
-                    : <OntologyRow o={it.o} profileEntry={profileByOntologyId.get(it.o.id)} showSource={federated} />}
+                    : <OntologyRow o={it.o} profileEntry={profileByOntologyId.get(it.o.id)} showSource={showSourceChips} />}
                 </div>
               )
             })}
