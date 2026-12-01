@@ -5,10 +5,9 @@ import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { useOntologiesInfinite } from '../hooks/useOntologiesInfinite'
 import { useRepositoryLanguages } from '../hooks/useRepositoryLanguages'
 import { useIsMobile } from '../hooks/useIsMobile'
-import { api, Ontology, OwlProfileFleetEntry, ProfileName, LanguageTier, slugFromIri } from '../lib/api'
+import { api, Ontology, OwlProfileFleetEntry, ProfileName, LanguageTier, FederatedResult, slugFromIri } from '../lib/api'
 import { endonym } from '../components/LanguagePicker'
 import ResolvableBadge from '../components/ResolvableBadge'
-import FederatedResults from '../components/FederatedResults'
 
 // The secondary tabs (Coverage/OWL Profile/Compare/Reuse — the last two pull the
 // heavier diff/compare code) only render when their tab is active, so lazy-load
@@ -93,6 +92,23 @@ function IriChip({ iri }: { iri: string }) {
   )
 }
 
+// Per-row provenance chip: which catalogue a result came from. Local rows are this
+// instance ("OntoExplorer"); federated rows carry their peer's label.
+function SourceChip({ label, local }: { label: string; local?: boolean }) {
+  const c = local
+    ? { bg: 'rgba(97,175,239,0.12)', border: 'rgba(97,175,239,0.4)', color: 'var(--od-blue)' }
+    : { bg: 'rgba(198,120,221,0.12)', border: 'rgba(198,120,221,0.4)', color: 'var(--od-purple)' }
+  return (
+    <span title={local ? 'This catalogue' : `Federated from ${label}`} style={{
+      fontSize: 9, padding: '1px 6px', borderRadius: 10,
+      background: c.bg, border: `1px solid ${c.border}`,
+      color: c.color, fontWeight: 600, letterSpacing: 0.3, flexShrink: 0,
+    }}>
+      {label}
+    </span>
+  )
+}
+
 // ── Row ───────────────────────────────────────────────────────────────────────
 
 const PROFILE_BADGE_COLORS: Record<ProfileName, { bg: string; border: string; color: string }> = {
@@ -133,7 +149,7 @@ function ProfileBadges({ entry }: { entry: OwlProfileFleetEntry | undefined }) {
   )
 }
 
-const OntologyRow = memo(function OntologyRow({ o, profileEntry }: { o: Ontology; profileEntry: OwlProfileFleetEntry | undefined }) {
+const OntologyRow = memo(function OntologyRow({ o, profileEntry, showSource }: { o: Ontology; profileEntry: OwlProfileFleetEntry | undefined; showSource?: boolean }) {
   const navigate = useNavigate()
   const [descExpanded, setDescExpanded] = useState(false)
   const latest = o.latest_version
@@ -155,6 +171,7 @@ const OntologyRow = memo(function OntologyRow({ o, profileEntry }: { o: Ontology
         )}
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ color: 'var(--accent)', fontWeight: 500, wordBreak: 'break-word', minWidth: 0 }}>{displayName(o)}</span>
+          {showSource && <SourceChip label="OntoExplorer" local />}
           <IriChip iri={o.iri} />
           <ResolvableBadge resolvable={o.resolvable} checkedAt={o.resolve_checked_at} />
           <TierChip tier={o.language_tier} />
@@ -246,6 +263,52 @@ const OntologyRow = memo(function OntologyRow({ o, profileEntry }: { o: Ontology
     </div>
   )
 })
+
+// A federated (remote MOD-API) result, rendered inline in the same list as local
+// ontologies. Clicking opens the peer's web UI in a new tab (local rows navigate
+// in-app). Lighter than OntologyRow — remote catalogues expose less metadata.
+function FederatedRow({ r }: { r: FederatedResult }) {
+  const [descExpanded, setDescExpanded] = useState(false)
+  const name = r.title?.trim() || r.acronym || r.iri
+  return (
+    <a
+      href={r.source_landing_url ?? r.iri}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="ontology-row"
+      style={{ display: 'block', textDecoration: 'none', borderBottom: '2px solid var(--border)', padding: '10px 12px', cursor: 'pointer' }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+        <span style={{ color: 'var(--accent)', fontWeight: 500, wordBreak: 'break-word', minWidth: 0 }}>{name}</span>
+        <SourceChip label={r.source.label} />
+        <span title="Opens in the source catalogue (new tab)" style={{ fontSize: 10, color: 'var(--text-dim)' }}>↗</span>
+      </div>
+      {r.description && (() => {
+        const TRUNC_AT = 280
+        const needsToggle = r.description.length > TRUNC_AT
+        const shown = !descExpanded && needsToggle
+          ? r.description.slice(0, TRUNC_AT).trimEnd() + '… '
+          : r.description
+        return (
+          <div style={{ marginTop: 6, color: 'var(--text-dim)', fontSize: 11, lineHeight: 1.4 }}>
+            {shown}
+            {needsToggle && (
+              <button
+                onClick={e => { e.preventDefault(); e.stopPropagation(); setDescExpanded(v => !v) }}
+                style={{ fontSize: 10, color: 'var(--accent)', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+              >
+                {descExpanded ? 'less' : 'more…'}
+              </button>
+            )}
+          </div>
+        )
+      })()}
+    </a>
+  )
+}
+
+// A rendered list item: a federated remote result, or a local ontology.
+type ListItem = { kind: 'fed'; r: FederatedResult } | { kind: 'local'; o: Ontology }
 
 // ── Sort ─────────────────────────────────────────────────────────────────────
 
@@ -340,9 +403,11 @@ export default function Ontologies() {
   const [language, setLanguage] = useState<'' | LanguageTier>('')
   const [langs, setLangs] = useState<Set<string>>(new Set())
   const [langsExpanded, setLangsExpanded] = useState(false)
-  // On phones the four filter rows crowd out the list, so collapse them behind a
-  // toggle (open on desktop, where there is room). Desktop never sees the toggle.
-  const [filtersOpen, setFiltersOpen] = useState(false)
+  // All filter-chip groups (Group, Expressivity, License, Language, Source) live
+  // behind one "Advanced options" toggle, collapsed by default at every width.
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  // Source filter (multi-select): empty = all sources. 'local' = this instance.
+  const [sources, setSources] = useState<Set<string>>(new Set())
   const [sortCol, setSortCol] = useState<SortCol>('name')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
   const reuses = searchParams.get('reuses') ?? undefined
@@ -373,6 +438,22 @@ export default function Ontologies() {
       api.ontologies.list(0, 50, query, undefined, undefined, undefined, false, undefined, 'list', { federated: true }),
     enabled: federated && query.trim().length >= 2,
   })
+  // Federated results are integrated into the SAME list as local ontologies (not a
+  // separate block), each tagged with its source. Active only with the master
+  // toggle on and a query present.
+  const fedActive = federated && query.trim().length >= 2
+  const fedResults: FederatedResult[] = fedActive ? (fedData?.federated?.results ?? []) : []
+  const fedCatalogues = fedActive ? (fedData?.federated?.catalogues ?? []) : []
+  // Source filter options: this instance plus every federated catalogue that answered.
+  const sourceOptions = [{ id: 'local', label: 'OntoExplorer' }, ...fedCatalogues.map(c => ({ id: c.id, label: c.label }))]
+  const showLocal = sources.size === 0 || sources.has('local')
+  const fedRows = fedResults.filter(r => sources.size === 0 || sources.has(r.source.id))
+  // Combined render list: federated matches first (the cross-catalogue hits for this
+  // query), then the local catalogue page. The source filter narrows either side.
+  const items: ListItem[] = [
+    ...fedRows.map((r): ListItem => ({ kind: 'fed', r })),
+    ...(showLocal ? ontologies.map((o): ListItem => ({ kind: 'local', o })) : []),
+  ]
   const { data: licenseFacetData } = useQuery({
     queryKey: ['license-facets'],
     queryFn: () => api.ontologies.licenseFacets(),
@@ -384,8 +465,7 @@ export default function Ontologies() {
   const noneLicenseCount = licenseFacets.find(f => f.license === 'none')?.count ?? 0
   const topLicenses = licenseFacets.filter(f => f.license !== 'none').slice(0, 7)
   const activeFilterCount =
-    (group ? 1 : 0) + (license ? 1 : 0) + (profile ? 1 : 0) + (language ? 1 : 0) + langs.size
-  const filtersVisible = !isMobile || filtersOpen
+    (group ? 1 : 0) + (license ? 1 : 0) + (profile ? 1 : 0) + (language ? 1 : 0) + langs.size + sources.size
   const repoLangs = useRepositoryLanguages()
   const { data: profileFleet } = useQuery({
     queryKey: ['owl-profile', 'fleet'],
@@ -406,6 +486,14 @@ export default function Ontologies() {
     })
   }
 
+  function toggleSource(id: string) {
+    setSources(prev => {
+      const next = new Set(prev)
+      next.has(id) ? next.delete(id) : next.add(id)
+      return next
+    })
+  }
+
   function handleSort(col: SortCol) {
     if (col === sortCol) setSortDir(d => d === 'asc' ? 'desc' : 'asc')
     else { setSortCol(col); setSortDir('asc') }
@@ -417,10 +505,10 @@ export default function Ontologies() {
   // description/stats + expand toggle), measured dynamically via measureElement.
   const listRef = useRef<HTMLDivElement>(null)
   const rowVirtualizer = useWindowVirtualizer({
-    count: ontologies.length,
+    count: items.length,
     estimateSize: () => 96,
     overscan: 8,
-    getItemKey: (i) => ontologies[i].id,
+    getItemKey: (i) => { const it = items[i]; return it.kind === 'fed' ? `fed:${it.r.iri}` : it.o.id },
     scrollMargin: listRef.current?.offsetTop ?? 0,
   })
 
@@ -429,10 +517,11 @@ export default function Ontologies() {
   const virtualItems = rowVirtualizer.getVirtualItems()
   const lastVisibleIndex = virtualItems.length ? virtualItems[virtualItems.length - 1].index : 0
   useEffect(() => {
-    if (lastVisibleIndex >= ontologies.length - 8 && hasNextPage && !isFetchingNextPage) {
+    // Only page the local list — federated rows are a fixed prefix that never pages.
+    if (showLocal && lastVisibleIndex >= items.length - 8 && hasNextPage && !isFetchingNextPage) {
       fetchNextPage()
     }
-  }, [lastVisibleIndex, ontologies.length, hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [showLocal, lastVisibleIndex, items.length, hasNextPage, isFetchingNextPage, fetchNextPage])
 
   return (
     <div style={{ maxWidth: 1100, margin: '0 auto', padding: isMobile ? '0.75rem 0.75rem' : '2rem 1.5rem' }}>
@@ -481,21 +570,19 @@ export default function Ontologies() {
         </Suspense>
       )}
       {tab === 'list' && <>
-      {isMobile && (
-        <button
-          onClick={() => setFiltersOpen(v => !v)}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 6, marginBottom: '0.6rem',
-            fontSize: 13, padding: '6px 12px', borderRadius: 'var(--radius)',
-            border: '1px solid var(--border)', background: 'var(--bg-secondary)',
-            color: 'var(--text)', cursor: 'pointer', width: '100%', justifyContent: 'space-between',
-          }}
-        >
-          <span>Filters{activeFilterCount > 0 ? ` · ${activeFilterCount} active` : ''}</span>
-          <span style={{ color: 'var(--text-dim)' }}>{filtersOpen ? '▲' : '▼'}</span>
-        </button>
-      )}
-      {filtersVisible && <>
+      <button
+        onClick={() => setAdvancedOpen(v => !v)}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6, marginBottom: '0.75rem',
+          fontSize: 13, padding: '6px 12px', borderRadius: 'var(--radius)',
+          border: '1px solid var(--border)', background: 'var(--bg-secondary)',
+          color: 'var(--text)', cursor: 'pointer',
+        }}
+      >
+        <span style={{ color: 'var(--text-dim)', width: 10 }}>{advancedOpen ? '▾' : '▸'}</span>
+        <span>Advanced options{activeFilterCount > 0 ? ` · ${activeFilterCount} active` : ''}</span>
+      </button>
+      {advancedOpen && <>
       {/* Group filter chips */}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.6rem' }}>
         <span style={{ fontSize: 11, color: 'var(--text-dim)', marginRight: 2 }}>Group:</span>
@@ -665,6 +752,36 @@ export default function Ontologies() {
           </div>
         )
       })()}
+
+      {/* Source filter chips — this instance plus any federated catalogue that
+          answered. Multi-select; none selected = all sources. */}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
+        <span style={{ fontSize: 11, color: 'var(--text-dim)', marginRight: 2 }}>Source:</span>
+        {sourceOptions.map(s => {
+          const active = sources.has(s.id)
+          return (
+            <button
+              key={s.id}
+              onClick={() => toggleSource(s.id)}
+              title={s.id === 'local' ? 'This catalogue' : `Federated: ${s.label}`}
+              style={{
+                fontSize: 12, padding: '4px 12px', borderRadius: 20, border: '1px solid',
+                borderColor: active ? 'var(--accent)' : 'var(--border)', cursor: 'pointer',
+                background: active ? 'var(--accent)' : 'var(--bg-secondary)',
+                color: active ? 'var(--on-accent)' : 'var(--text-dim)',
+                fontWeight: active ? 700 : 500,
+              }}
+            >
+              {s.label}
+            </button>
+          )
+        })}
+        {!federated && (
+          <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+            — turn on “Include federated catalogues” for more sources
+          </span>
+        )}
+      </div>
       </>}
 
       <div style={{
@@ -693,11 +810,10 @@ export default function Ontologies() {
         )}
       </div>
 
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer', margin: '-1rem 0 1rem' }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer', margin: '0 0 1rem' }}>
         <input type="checkbox" checked={federated} onChange={e => setFederated(e.target.checked)} />
         Include federated catalogues
       </label>
-      {federated && query.trim().length >= 2 && <FederatedResults federated={fedData?.federated} />}
 
       {/* Sort bar */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', marginBottom: '1rem' }}>
@@ -727,21 +843,22 @@ export default function Ontologies() {
         })}
       </div>
 
-      {isLoading ? (
+      {isLoading && items.length === 0 ? (
         <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Loading…</p>
-      ) : ontologies.length === 0 ? (
+      ) : items.length === 0 ? (
         <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>
-          {(query || group || profile || reuses) ? 'No ontologies match your filter.' : 'No ontologies loaded yet.'}
+          {(query || group || profile || reuses || federated) ? 'No ontologies match your filter.' : 'No ontologies loaded yet.'}
         </p>
       ) : (
         <>
           <p style={{ color: 'var(--text-dim)', fontSize: 11, margin: '0 0 0.5rem' }}>
-            {(total ?? ontologies.length)} ontolog{(total ?? ontologies.length) === 1 ? 'y' : 'ies'}
-            {(query || group || profile || reuses || langs.size > 0) && ' matching filter'}
+            {showLocal && `${(total ?? ontologies.length)} ontolog${(total ?? ontologies.length) === 1 ? 'y' : 'ies'}`}
+            {fedRows.length > 0 && `${showLocal ? ' · ' : ''}${fedRows.length} from other catalogue${fedRows.length === 1 ? '' : 's'}`}
+            {showLocal && (query || group || profile || reuses || langs.size > 0 || sources.size > 0) && ' matching filter'}
           </p>
           <div ref={listRef} style={{ position: 'relative', height: rowVirtualizer.getTotalSize(), width: '100%' }}>
             {virtualItems.map(vi => {
-              const o = ontologies[vi.index]
+              const it = items[vi.index]
               return (
                 <div
                   key={vi.key}
@@ -752,7 +869,9 @@ export default function Ontologies() {
                     transform: `translateY(${vi.start - rowVirtualizer.options.scrollMargin}px)`,
                   }}
                 >
-                  <OntologyRow o={o} profileEntry={profileByOntologyId.get(o.id)} />
+                  {it.kind === 'fed'
+                    ? <FederatedRow r={it.r} />
+                    : <OntologyRow o={it.o} profileEntry={profileByOntologyId.get(it.o.id)} showSource={federated} />}
                 </div>
               )
             })}
