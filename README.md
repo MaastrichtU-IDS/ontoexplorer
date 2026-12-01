@@ -17,6 +17,7 @@ A next-generation FAIR ontology repository — ingest, browse, query, and reason
 - **Browse in your language** — pick a language from the global navbar picker (sourced live from indexed ontologies); class, property, and individual trees show labels in the preferred language; term detail panels filter definitions, synonyms, and annotations to that language; each tree node carries a small language badge so you always know which label variant is shown
 - **Sync** ontologies automatically — hourly polling and GitHub push webhooks trigger re-ingestion when content changes
 - **Track** ingestion jobs, register webhooks, and manage API keys
+- **Federate** search across other MOD-API catalogues (for example AgroPortal or another OntoExplorer instance): matches from configured remote catalogues appear next to local ones, labelled by source, without storing anything; see [`docs/features/federation.md`](docs/features/federation.md)
 - **Integrate** via an OLS4-compatible read-only API (`/ols/api/...`) so existing OLS4 clients (Python `ols-client`, R `rols`, etc.) work against OntoExplorer with no code changes — see [OLS4-Compatible API](#ols4-compatible-api) below
 
 ## Architecture
@@ -287,6 +288,8 @@ Ontologies tagged `fair` (dcterms, DCAT, PROV-O, PAV, schema.org, SKOS, VoID) an
 **Per-row OWL Profile badges** appear to the right of each row's IRI chip — one small coloured pill per profile the ontology currently conforms to (EL/RL/QL/DL). Rows with no conforming profile show no profile badges.
 
 **Search** (the filter bar below the chips) matches against name, IRI, and description with ranked results — exact name/IRI matches appear first, followed by partial name/IRI matches, then label matches, then description matches. Chip filter and text search compose: select chip(s) first, then type to narrow within that group.
+
+**Repository filter chips** (`Repository:`) appear once the search has at least 2 characters: `All`, `OntoExplorer` (this instance, the default) and each federated catalogue that answered. Selecting a remote catalogue or `All` adds its matches to the top of the list with a source chip; they open the remote catalogue's page in a new tab. See [`docs/features/federation.md`](docs/features/federation.md).
 
 Each row shows: name, IRI chip, group badges, OWL profile badges, language badges, description, then stats (`<n> cls · <n> obj · … · modified <date>`) on the line below. The "modified" date reflects the latest ingested version, not the original creation date. Long descriptions are clamped to three lines; click **more…** to expand.
 
