@@ -46,9 +46,11 @@ class Peer:
     timeout_ms: int = DEFAULT_PEER_TIMEOUT_MS
     auth: PeerAuth | None = None
     # Optional human-UI URL template for a federated artefact's clickable link, e.g.
-    # "https://agroportal.lirmm.fr/ontologies/{acronym}". Used only when the artefact
-    # declares no homepage/landingPage, so the link lands on the catalogue's web page
-    # instead of its (often auth-gated) MOD-API endpoint. "{acronym}" is substituted.
+    # "https://agroportal.lirmm.fr/ontologies/{acronym}". When set, it is the link for
+    # every artefact from this peer, ahead of the artefact's own homepage/landingPage,
+    # so results land on the catalogue's web page rather than wherever the remote
+    # metadata points (or its often auth-gated MOD-API endpoint). "{acronym}" is
+    # substituted.
     ui_url: str | None = None
 
 

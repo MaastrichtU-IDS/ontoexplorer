@@ -331,3 +331,26 @@ def test_ui_url_used_for_landing_when_no_homepage():
     )
     bare = parse_mod(_load("ours_artefacts.jsonld"), peer)[2]  # the homepage-less member
     assert bare.source_landing_url == "https://agroportal.lirmm.fr/ontologies/bare"
+
+
+def test_ui_url_preferred_over_declared_homepage():
+    # With ui_url configured, the link goes to the peer's own page even when the
+    # artefact declares a homepage, which can point anywhere (AgroPortal's CROPUSAGE
+    # declares the W3C SKOS spec). The homepage is still reported as metadata.
+    peer = Peer(
+        id="agro", label="AgroPortal",
+        base_url="https://data.agroportal.eu", mod_path="/mod-api",
+        ui_url="https://agroportal.lirmm.fr/ontologies/{acronym}",
+    )
+    doc = {
+        "@context": {"mod": "https://w3id.org/mod#", "dcterms": "http://purl.org/dc/terms/",
+                     "foaf": "http://xmlns.com/foaf/0.1/"},
+        "@graph": [{
+            "@id": "http://example.org/cropusage", "@type": "mod:SemanticArtefact",
+            "mod:acronym": "CROPUSAGE", "dcterms:title": "French Crop Usage thesaurus",
+            "foaf:homepage": {"@id": "http://www.w3.org/TR/skos-reference/"},
+        }],
+    }
+    row = parse_mod(doc, peer)[0]
+    assert row.homepage == "http://www.w3.org/TR/skos-reference/"
+    assert row.source_landing_url == "https://agroportal.lirmm.fr/ontologies/CROPUSAGE"

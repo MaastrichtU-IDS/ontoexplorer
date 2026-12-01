@@ -8,6 +8,7 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { api, Ontology, OwlProfileFleetEntry, ProfileName, LanguageTier, FederatedResult, slugFromIri } from '../lib/api'
 import { endonym } from '../components/LanguagePicker'
 import ResolvableBadge from '../components/ResolvableBadge'
+import { safeHttp } from '../lib/safeUrl'
 
 // The secondary tabs (Coverage/OWL Profile/Compare/Reuse — the last two pull the
 // heavier diff/compare code) only render when their tab is active, so lazy-load
@@ -267,21 +268,19 @@ const OntologyRow = memo(function OntologyRow({ o, profileEntry, showSource }: {
 // A federated (remote MOD-API) result, rendered inline in the same list as local
 // ontologies. Clicking opens the peer's web UI in a new tab (local rows navigate
 // in-app). Lighter than OntologyRow — remote catalogues expose less metadata.
+// The landing URL and IRI are untrusted remote values: only an http(s) one becomes
+// a link; otherwise the row renders as plain, non-clickable text.
 function FederatedRow({ r }: { r: FederatedResult }) {
   const [descExpanded, setDescExpanded] = useState(false)
   const name = r.title?.trim() || r.acronym || r.iri
-  return (
-    <a
-      href={r.source_landing_url ?? r.iri}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="ontology-row"
-      style={{ display: 'block', textDecoration: 'none', borderBottom: '2px solid var(--border)', padding: '10px 12px', cursor: 'pointer' }}
-    >
+  const href = safeHttp(r.source_landing_url) ?? safeHttp(r.iri)
+  const rowStyle = { display: 'block', textDecoration: 'none', borderBottom: '2px solid var(--border)', padding: '10px 12px' }
+  const body = (
+    <>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ color: 'var(--accent)', fontWeight: 500, wordBreak: 'break-word', minWidth: 0 }}>{name}</span>
         <SourceChip label={r.source.label} />
-        <span title="Opens in the source catalogue (new tab)" style={{ fontSize: 10, color: 'var(--text-dim)' }}>↗</span>
+        {href && <span title="Opens in the source catalogue (new tab)" style={{ fontSize: 10, color: 'var(--text-dim)' }}>↗</span>}
       </div>
       {r.description && (() => {
         const TRUNC_AT = 280
@@ -303,7 +302,14 @@ function FederatedRow({ r }: { r: FederatedResult }) {
           </div>
         )
       })()}
+    </>
+  )
+  return href ? (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="ontology-row" style={{ ...rowStyle, cursor: 'pointer' }}>
+      {body}
     </a>
+  ) : (
+    <div className="ontology-row" style={rowStyle}>{body}</div>
   )
 }
 

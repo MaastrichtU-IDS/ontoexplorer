@@ -126,13 +126,22 @@ function OntologySearch() {
   const activeQuery = debouncedQuery.length >= 2 ? debouncedQuery : ''
   const [federated, setFederated] = useState(false)
   const { data, isFetching } = useQuery({
-    queryKey: ['home-ontology-search', activeQuery, federated],
+    queryKey: ['home-ontology-search', activeQuery],
+    queryFn: () =>
+      api.ontologies.list(0, 50, activeQuery, undefined, undefined, undefined, false, undefined, 'list'),
+    enabled: activeQuery.length >= 2,
+    staleTime: 30_000,
+  })
+  // Federated matches come from a separate request so local results never wait on
+  // a slow remote catalogue (the fan-out can take up to its overall budget).
+  const { data: fedData, isFetching: fedFetching } = useQuery({
+    queryKey: ['home-ontology-search-federated', activeQuery],
     queryFn: () =>
       api.ontologies.list(
         0, 50, activeQuery, undefined, undefined, undefined, false, undefined, 'list',
-        federated ? { federated: true } : undefined,
+        { federated: true },
       ),
-    enabled: activeQuery.length >= 2,
+    enabled: federated && activeQuery.length >= 2,
     staleTime: 30_000,
   })
   const results: Ontology[] = data?.ontologies ?? []
@@ -260,7 +269,10 @@ function OntologySearch() {
               <Link to="/ontologies" style={{ color: 'var(--accent)' }}>browse the catalogue</Link>.
             </p>
           )}
-          {federated && <FederatedResults federated={data?.federated} />}
+          {federated && fedFetching && !fedData?.federated && (
+            <p style={{ color: 'var(--text-dim)', fontSize: 12, marginTop: '1.25rem' }}>Searching other catalogues…</p>
+          )}
+          {federated && <FederatedResults federated={fedData?.federated} />}
         </div>
       )}
     </>
