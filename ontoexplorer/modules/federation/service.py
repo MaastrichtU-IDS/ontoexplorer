@@ -177,4 +177,21 @@ async def federated_artefacts(
                 took_ms=took_ms,
             )
         )
+    # Relevance re-rank across peers: some peers' /artefacts return 200 but ignore
+    # the ?q filter (e.g. AgroPortal returns its whole catalogue), which — concatenated
+    # in peer order — buries the real matches under noise. Order the combined rows by
+    # how well they match q (exact acronym/title, then substring anywhere, then the
+    # rest). Python's sort is stable, so each peer's own order is kept among rows of
+    # equal relevance, honouring "preserve each peer's ranking" within a tier.
+    ql = q.strip().lower()
+    if ql:
+        def _rank(r: ArtefactRow) -> int:
+            a = (r.acronym or "").lower()
+            t = (r.title or "").lower()
+            if ql == a or ql == t:
+                return 0
+            if ql in a or ql in t or ql in (r.iri or "").lower():
+                return 1
+            return 2
+        rows.sort(key=_rank)
     return rows, statuses
