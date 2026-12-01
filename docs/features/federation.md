@@ -37,7 +37,7 @@ OntoExplorer also serves the MOD-API itself (`/mod/*`, see `ontoexplorer/api/mod
 5. The remaining rows are ordered by match quality: exact acronym or title first, then substring matches. Each peer's own order is kept within a tier. Each peer contributes at most `FEDERATION_MAX_RESULTS_PER_PEER` rows.
 6. Each peer's answer is cached in Redis for `FEDERATION_CACHE_TTL_S`, keyed by peer and normalised query.
 
-A row links to the artefact's own homepage or `dcat:landingPage` when it declares one, otherwise to the peer's `ui_url` page, otherwise to the peer's MOD-API record. The homepage comes from the peer's metadata as-is, so it can point outside the peer.
+A row links to the peer's own page for the artefact when the peer has a `ui_url`, otherwise to the artefact's declared homepage or `dcat:landingPage`, otherwise to the peer's MOD-API record. `ui_url` goes first because a declared homepage comes from the peer's metadata as-is and can point anywhere (AgroPortal's CROPUSAGE declares the W3C SKOS spec). The declared homepage is still returned in `homepage`.
 
 ### Slow or failing peers
 
@@ -50,7 +50,7 @@ A peer never fails the request. Each peer gets a `status` in `federated.catalogu
 | `timeout` | did not answer within its `timeout_ms` or the overall `FEDERATION_FANOUT_TIMEOUT_MS` budget |
 | `error` | anything else: HTTP error, 401/403 (missing or bad API key), blocked redirect, oversize or unparseable response |
 
-The API waits for the fan-out (up to the overall budget) before answering a `federated=true` request. `/ontologies` sends that request separately from the local one, so local results show at once and federated ones appear when they arrive.
+The API waits for the fan-out (up to the overall budget) before answering a `federated=true` request. `/ontologies` and the Home page send that request separately from the local one, so local results show at once and federated ones appear when they arrive.
 
 ## Configuration
 
@@ -86,7 +86,7 @@ A peer entry:
 - `adapter`: response parser. `mod` (default; also used for OntoExplorer peers) or `dcat2`. Unknown names fall back to `mod`.
 - `timeout_ms`: per-peer timeout, default 5000. The overall fan-out budget still applies.
 - `auth`: optional. `apikey_param` sends the key as a query parameter (`name`, default `apikey`; OntoPortal style). `bearer` sends `Authorization: Bearer`. `secret_ref` is the **name** of the environment variable holding the key, never the key itself. In production the key comes from Vault through `ontoexplorer-secrets`.
-- `ui_url`: optional link template for rows that declare no homepage. `{acronym}` is substituted.
+- `ui_url`: optional link template for this peer's rows, used ahead of a declared homepage. `{acronym}` is substituted.
 
 Bad JSON or a bad entry is logged and skipped. It never stops the app from starting. The same peer list is used by the gated MOD-API harvest (`HARVEST_PEER_ID`), which is a separate feature and is not enabled by `FEDERATION_ENABLED`.
 
@@ -96,7 +96,7 @@ Bad JSON or a bad entry is logged and skipped. It never stops the app from start
 - All requests use the guarded transport (`ontoexplorer/clients/fetch_guard.py`): DNS pinning, private and metadata IPs blocked, egress proxy.
 - Redirects are followed by hand. Every hop must stay on a configured peer's host and is checked by the guard, and any https to http downgrade is refused, even to the same host, so an API key is never sent in cleartext or to another host.
 - Responses are streamed and cut off at `FEDERATION_MAX_RESPONSE_BYTES`.
-- Remote values are untrusted. The parser keeps only `http(s)` homepage and landing-page URLs, so `source_landing_url` is always `http(s)`.
+- Remote values are untrusted. The parser keeps only `http(s)` homepage and landing-page URLs, and both UI components link a row only when its URL is `http(s)` (`frontend/src/lib/safeUrl.ts`).
 
 ## Code
 
