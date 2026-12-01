@@ -174,13 +174,15 @@ async def test_cache_miss_then_hit(monkeypatch, fake_redis):
         return [_row(peer, 1)]
 
     calls = _patch_client(monkeypatch, {"p": ok})
-    r1, s1 = await service.federated_artefacts("  OntoLogy ", set(), [p])
+    # q normalises to "onto", which the fixture row's title ("p onto 1") matches, so
+    # it survives the relevance filter — the point here is the cache miss/hit, not it.
+    r1, s1 = await service.federated_artefacts("  Onto ", set(), [p])
     assert calls == ["p"] and len(fake_redis.setex_calls) == 1
     key, ttl = fake_redis.setex_calls[0]
     assert key.startswith("federation:p:")
     assert ttl == get_settings().federation_cache_ttl_s
 
-    r2, s2 = await service.federated_artefacts("ontology", set(), [p])
+    r2, s2 = await service.federated_artefacts("onto", set(), [p])
     assert calls == ["p"]  # no second client call (normalised q hits cache)
     assert r2 == r1 and s2[0].status == "ok" and s2[0].count == 1
     assert all(isinstance(r, ArtefactRow) for r in r2)
@@ -291,11 +293,11 @@ async def test_cached_empty_is_served_as_empty(monkeypatch, fake_redis):
     assert statuses[0].status == "empty" and statuses[0].count == 0
 
 
-async def test_results_reranked_by_relevance_across_peers(monkeypatch, fake_redis):
-    # A peer that ignores ?q and returns non-matching rows FIRST must not bury the
-    # real matches from a later peer: the combined rows are re-ranked by relevance.
-    noise = _peer("noise")   # first peer, rows whose title/acronym do NOT contain q
-    match = _peer("match")   # second peer, rows whose title/acronym DO contain q
+async def test_nonmatching_rows_filtered_out(monkeypatch, fake_redis):
+    # A peer that ignores ?q and returns non-matching rows must not inject noise:
+    # those rows are dropped client-side, and its status count honestly shows 0.
+    noise = _peer("noise")   # rows whose title/acronym do NOT contain q
+    match = _peer("match")   # rows whose title/acronym DO contain q
 
     async def noise_rows(peer, q, limit):
         return [_row(peer, 1), _row(peer, 2)]
@@ -304,7 +306,26 @@ async def test_results_reranked_by_relevance_across_peers(monkeypatch, fake_redi
         return [_row(peer, 1)]
 
     _patch_client(monkeypatch, {"noise": noise_rows, "match": match_rows})
-    rows, _ = await service.federated_artefacts("match", set(), [noise, match])
-    # The 'match' peer's row (acronym "match1"/title "match onto 1" contain "match")
-    # ranks ahead of the two non-matching 'noise' rows, despite 'noise' being first.
-    assert [r.source.id for r in rows] == ["match", "noise", "noise"]
+    rows, statuses = await service.federated_artefacts("match", set(), [noise, match])
+    assert [r.source.id for r in rows] == ["match"]
+    assert {s.id: s.count for s in statuses} == {"noise": 0, "match": 1}
+
+
+async def test_matches_reranked_exact_before_substring(monkeypatch, fake_redis):
+    # Among genuinely-matching rows from multiple peers, an exact acronym/title match
+    # ranks ahead of a mere substring match (stable within a tier).
+    p_sub = _peer("foobar")   # acronym "foobar1" contains "foo" (substring)
+    p_exact = _peer("foo")    # acronym "foo1"... make one an exact "foo" match
+
+    async def sub_rows(peer, q, limit):
+        return [_row(peer, 1)]
+
+    async def exact_rows(peer, q, limit):
+        r = _row(peer, 1)
+        return [ArtefactRow(iri=r.iri, acronym="foo", title=r.title,
+                            source_landing_url=r.source_landing_url, source=r.source)]
+
+    _patch_client(monkeypatch, {"foobar": sub_rows, "foo": exact_rows})
+    rows, _ = await service.federated_artefacts("foo", set(), [p_sub, p_exact])
+    # exact "foo" acronym ranks first despite its peer being listed second
+    assert [r.acronym for r in rows] == ["foo", "foobar1"]

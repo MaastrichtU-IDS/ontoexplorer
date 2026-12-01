@@ -100,6 +100,21 @@ def _consume(task: asyncio.Future) -> None:
         task.exception()
 
 
+def _row_matches(row: ArtefactRow, ql: str) -> bool:
+    """True when the lowercased query substring appears in any of the artefact's own
+    searchable fields (title, acronym, IRI, description). Empty q matches everything.
+
+    Defends against peers whose /artefacts endpoint ignores ?q and returns their whole
+    catalogue: those unrelated rows are dropped so they don't pollute the fan-out.
+    """
+    if not ql:
+        return True
+    return any(
+        ql in (v or "").lower()
+        for v in (row.title, row.acronym, row.iri, row.description)
+    )
+
+
 async def federated_artefacts(
     q: str,
     local_iris: set[str],
@@ -144,6 +159,7 @@ async def federated_artefacts(
 
     rows: list[ArtefactRow] = []
     statuses: list[CatalogueStatus] = []
+    ql = q.strip().lower()
     overall_ms = int((time.monotonic() - started) * 1000)
     for peer, task in zip(peers, tasks):
         if task in pending or task.cancelled():
@@ -166,7 +182,15 @@ async def federated_artefacts(
             )
             continue
         fetched, took_ms = task.result()
-        kept = [r for r in fetched if r.iri not in local_iris][:limit]
+        # Drop rows that don't actually match q: some peers' /artefacts ignore the
+        # ?q filter and return their whole catalogue (e.g. AgroPortal), so filter
+        # client-side on the artefact's own fields. A peer that filters server-side
+        # keeps all its rows; a peer that ignores q contributes only genuine matches
+        # (and its status count then honestly reflects the matches shown).
+        kept = [
+            r for r in fetched
+            if r.iri not in local_iris and _row_matches(r, ql)
+        ][:limit]
         rows.extend(kept)
         statuses.append(
             CatalogueStatus(
@@ -183,7 +207,6 @@ async def federated_artefacts(
     # how well they match q (exact acronym/title, then substring anywhere, then the
     # rest). Python's sort is stable, so each peer's own order is kept among rows of
     # equal relevance, honouring "preserve each peer's ranking" within a tier.
-    ql = q.strip().lower()
     if ql:
         def _rank(r: ArtefactRow) -> int:
             a = (r.acronym or "").lower()
