@@ -45,6 +45,11 @@ class Peer:
     adapter: str = DEFAULT_ADAPTER
     timeout_ms: int = DEFAULT_PEER_TIMEOUT_MS
     auth: PeerAuth | None = None
+    # Optional human-UI URL template for a federated artefact's clickable link, e.g.
+    # "https://agroportal.lirmm.fr/ontologies/{acronym}". Used only when the artefact
+    # declares no homepage/landingPage, so the link lands on the catalogue's web page
+    # instead of its (often auth-gated) MOD-API endpoint. "{acronym}" is substituted.
+    ui_url: str | None = None
 
 
 def _parse_auth(raw: object) -> PeerAuth | None:
@@ -97,6 +102,7 @@ def _parse_peer(raw: object) -> Peer:
         adapter=str(raw.get("adapter") or DEFAULT_ADAPTER),
         timeout_ms=timeout_ms,
         auth=_parse_auth(raw.get("auth")),
+        ui_url=(ui_url.strip() if isinstance((ui_url := raw.get("ui_url")), str) and ui_url.strip() else None),
     )
 
 
