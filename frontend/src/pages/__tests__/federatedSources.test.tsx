@@ -103,7 +103,7 @@ test('federation disabled shows only the local card + a note', async () => {
   renderTab()
   await screen.findByText(/Federation is disabled/)
   expect(screen.queryByText('OntoExplorer GitHub Catalogue')).not.toBeInTheDocument()
-  expect(screen.getByText('1,913')).toBeInTheDocument()
+  expect(screen.getAllByText('1,913').length).toBeGreaterThanOrEqual(1)
 })
 
 test('non-admin sees no admin controls', async () => {
@@ -196,4 +196,20 @@ test('Browse link de-templates ui_url (no literal {acronym})', async () => {
   expect(hrefs).toContain('https://gh.example.org/ontologies') // ui_url template → catalogue page
   expect(hrefs).toContain('https://data.agroportal.eu')        // ui_url null → base_url fallback
   hrefs.forEach(h => expect(h).not.toContain('{'))
+})
+
+test('a pending peer fetches its health and fills in the card', async () => {
+  const o = overview()
+  o.catalogues[1].status = 'pending'  // GitHub catalogue comes back pending
+  o.catalogues[1].total = null
+  vi.spyOn(api.federation, 'catalogues').mockResolvedValue(o)
+  const hp = vi.spyOn(api.federation, 'peerHealth').mockResolvedValue({
+    id: 'github-catalogue', status: 'ok', took_ms: 40, total: 137, checked_at: new Date().toISOString(),
+  })
+  renderTab()
+  await screen.findByText('OntoExplorer GitHub Catalogue')
+  // the card resolves asynchronously from the per-peer health call
+  await screen.findByText(/Live · 40 ms/)
+  expect(hp).toHaveBeenCalledWith('github-catalogue')
+  expect(screen.getByText('137')).toBeInTheDocument()
 })

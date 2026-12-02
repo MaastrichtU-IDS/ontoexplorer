@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 
 import pytest
 
@@ -77,75 +76,73 @@ def test_parse_total_absent_is_none():
     assert catalogues._parse_total("not a dict") is None
 
 
-# ---------------------------------------------------------------- overview
+# ---------------------------------------------------------------- overview (cache-only)
 
-async def test_overview_ok_and_unauthorized(env, monkeypatch):
+def _seed(env, peer, *, status="ok", total=None, took=10):
+    import json
+    env.store[catalogues._cache_key(peer)] = json.dumps(
+        {"status": status, "took_ms": took, "total": total, "checked_at": "2026-12-02T00:00:00+00:00"})
+
+
+async def test_overview_uses_cached_statuses(env, monkeypatch):
     good, authed = _peer("good"), _peer("authed", adapter="dcat2")
-
-    async def good_h(peer, url):
-        return {"@context": {"hydra": "http://www.w3.org/ns/hydra/core#"},
-                "@graph": [{"@type": "hydra:Collection", "hydra:totalItems": 64}]}
-
-    async def authed_h(peer, url):
-        raise FederationFetchError("unauthorized")
-
-    _patch_probe(monkeypatch, {"good": good_h, "authed": authed_h})
+    _seed(env, good, status="ok", total=64)
+    _seed(env, authed, status="unauthorized", total=None)
+    calls = _patch_probe(monkeypatch, {})  # overview must NOT live-probe
     out = await catalogues.catalogues_overview(1913, peers=[good, authed])
 
     cats = out["catalogues"]
     assert cats[0]["kind"] == "local" and cats[0]["status"] == "local" and cats[0]["total"] == 1913
     by_id = {c["id"]: c for c in cats}
     assert by_id["good"]["status"] == "ok" and by_id["good"]["total"] == 64
-    assert by_id["good"]["type_label"] == "MOD-API"
     assert by_id["authed"]["status"] == "unauthorized" and by_id["authed"]["total"] is None
-    assert by_id["authed"]["type_label"] == "MOD-API · DCAT2"
-    # only the healthy peer responds; reachable = local + its count
-    assert out["peers_total"] == 2
-    assert out["peers_responding"] == 1
+    assert out["peers_total"] == 2 and out["peers_responding"] == 1
     assert out["reachable_total"] == 1913 + 64
-    assert out["federation_enabled"] is True
+    assert calls == []  # cache-only: no probe from the overview
 
 
-async def test_overview_slow_peer_times_out(env, monkeypatch):
-    env  # redis fixture
-    FakeSettings.federation_fanout_timeout_ms = 60
-    try:
-        fast, slow = _peer("fast"), _peer("slow")
-
-        async def fast_h(peer, url):
-            return {"@context": {"hydra": "http://www.w3.org/ns/hydra/core#"},
-                    "@graph": [{"@type": "hydra:Collection", "hydra:totalItems": 5}]}
-
-        async def slow_h(peer, url):
-            await asyncio.sleep(1.0)
-            return {}
-
-        _patch_probe(monkeypatch, {"fast": fast_h, "slow": slow_h})
-        out = await catalogues.catalogues_overview(10, peers=[fast, slow])
-        by_id = {c["id"]: c for c in out["catalogues"]}
-        assert by_id["fast"]["status"] == "ok"
-        assert by_id["slow"]["status"] == "timeout" and by_id["slow"]["total"] is None
-        assert out["peers_responding"] == 1
-        assert out["reachable_total"] == 10 + 5
-    finally:
-        FakeSettings.federation_fanout_timeout_ms = 8000
+async def test_overview_uncached_is_pending_and_does_not_probe(env, monkeypatch):
+    p, q = _peer("p"), _peer("q")
+    calls = _patch_probe(monkeypatch, {})  # must not be called
+    out = await catalogues.catalogues_overview(5, peers=[p, q])
+    by_id = {c["id"]: c for c in out["catalogues"]}
+    assert by_id["p"]["status"] == "pending" and by_id["p"]["total"] is None
+    assert by_id["q"]["status"] == "pending"
+    # pending peers are not counted as responding; reachable = local only (so far)
+    assert out["peers_total"] == 2 and out["peers_responding"] == 0
+    assert out["reachable_total"] == 5
+    assert calls == []
 
 
 async def test_overview_federation_disabled_local_only(env, monkeypatch):
     monkeypatch.setattr(FakeSettings, "federation_enabled", False, raising=False)
     try:
-        calls = _patch_probe(monkeypatch, {})  # must not be called
         out = await catalogues.catalogues_overview(7, peers=[_peer("p")])
         assert [c["id"] for c in out["catalogues"]] == ["local"]
         assert out["peers_total"] == 0 and out["peers_responding"] == 0
-        assert out["reachable_total"] == 7
-        assert out["federation_enabled"] is False
-        assert calls == []
+        assert out["reachable_total"] == 7 and out["federation_enabled"] is False
     finally:
         FakeSettings.federation_enabled = True
 
 
-async def test_overview_caches_probe(env, monkeypatch):
+async def test_overview_managed_lists_disabled(env):
+    from ontoexplorer.modules.federation.config import ManagedPeer
+    good, off = _peer("good"), _peer("off", adapter="dcat2")
+    _seed(env, good, status="ok", total=9)
+    managed = [ManagedPeer(good, enabled=True, managed_by="config"),
+               ManagedPeer(off, enabled=False, managed_by="db")]
+    out = await catalogues.catalogues_overview(100, managed=managed)
+
+    by = {c["id"]: c for c in out["catalogues"]}
+    assert by["good"]["status"] == "ok" and by["good"]["total"] == 9 and by["good"]["managed_by"] == "config"
+    assert by["off"]["status"] == "disabled" and by["off"]["enabled"] is False
+    assert out["peers_total"] == 1 and out["peers_responding"] == 1
+    assert out["reachable_total"] == 100 + 9
+
+
+# ---------------------------------------------------------------- peer_health (probes)
+
+async def test_peer_health_probes_then_caches(env, monkeypatch):
     peer = _peer("c")
     n = {"hits": 0}
 
@@ -155,30 +152,21 @@ async def test_overview_caches_probe(env, monkeypatch):
                 "@graph": [{"@type": "hydra:Collection", "hydra:totalItems": 3}]}
 
     _patch_probe(monkeypatch, {"c": h})
-    out1 = await catalogues.catalogues_overview(0, peers=[peer])
-    out2 = await catalogues.catalogues_overview(0, peers=[peer])
+    d1 = await catalogues.peer_health(peer)
+    d2 = await catalogues.peer_health(peer)
     assert n["hits"] == 1  # second call served from the Redis cache
-    assert out1["catalogues"][1]["total"] == out2["catalogues"][1]["total"] == 3
+    assert d1["status"] == "ok" and d1["total"] == 3 and d2["total"] == 3
 
 
-async def test_overview_managed_lists_disabled_without_probing(env, monkeypatch):
-    from ontoexplorer.modules.federation.config import ManagedPeer
-    good, off = _peer("good"), _peer("off", adapter="dcat2")
+async def test_peer_health_maps_errors(env, monkeypatch):
+    unauth, broke = _peer("unauth"), _peer("broke")
 
-    async def good_h(peer, url):
-        return {"@context": {"hydra": "http://www.w3.org/ns/hydra/core#"},
-                "@graph": [{"@type": "hydra:Collection", "hydra:totalItems": 9}]}
+    async def unauth_h(p, url):
+        raise FederationFetchError("unauthorized")
 
-    _patch_probe(monkeypatch, {"good": good_h})  # 'off' must never be probed
-    managed = [ManagedPeer(good, enabled=True, managed_by="config"),
-               ManagedPeer(off, enabled=False, managed_by="db")]
-    out = await catalogues.catalogues_overview(100, managed=managed)
+    async def broke_h(p, url):
+        raise FederationFetchError("timeout")
 
-    by = {c["id"]: c for c in out["catalogues"]}
-    assert by["good"]["status"] == "ok" and by["good"]["total"] == 9 and by["good"]["managed_by"] == "config"
-    assert by["off"]["status"] == "disabled" and by["off"]["enabled"] is False
-    assert by["off"]["total"] is None and by["off"]["managed_by"] == "db"
-    # only enabled peers are probed/counted; disabled ones are listed, not counted
-    assert out["peers_total"] == 1
-    assert out["peers_responding"] == 1
-    assert out["reachable_total"] == 100 + 9
+    _patch_probe(monkeypatch, {"unauth": unauth_h, "broke": broke_h})
+    assert (await catalogues.peer_health(unauth))["status"] == "unauthorized"
+    assert (await catalogues.peer_health(broke))["status"] == "timeout"

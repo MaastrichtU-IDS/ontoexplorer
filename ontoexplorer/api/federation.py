@@ -26,7 +26,11 @@ from ontoexplorer.api.mod import _ready_ontologies_with_latest
 from ontoexplorer.clients.fetch_guard import _default_resolver, is_forbidden_ip
 from ontoexplorer.database import get_db
 from ontoexplorer.models.db import FederationPeer, FederationPeerOverride, User
-from ontoexplorer.modules.federation.catalogues import browse_peer_artefacts, catalogues_overview
+from ontoexplorer.modules.federation.catalogues import (
+    browse_peer_artefacts,
+    catalogues_overview,
+    peer_health,
+)
 from ontoexplorer.modules.federation.config import get_federation_peers
 from ontoexplorer.modules.federation.registry import get_managed_peers
 
@@ -54,6 +58,24 @@ async def federation_catalogues(db: AsyncSession = Depends(get_db)):
     _pairs, local_total = await _ready_ontologies_with_latest(db, page=1, page_size=1)
     managed = await get_managed_peers(db)
     return await catalogues_overview(local_total, managed=managed)
+
+
+@router.get(
+    "/peers/{peer_id}/health",
+    summary="Live health + count probe for one federated peer (cached)",
+)
+async def peer_health_endpoint(peer_id: str, db: AsyncSession = Depends(get_db)):
+    """Probe one peer (cache-then-live) and cache the result. The Sources/Federation
+    tab calls this for each ``pending`` peer so the overview can render instantly and
+    fill in per-peer health asynchronously, instead of blocking on the slowest peer."""
+    mp = next((m for m in await get_managed_peers(db) if m.peer.id == peer_id and m.enabled), None)
+    if mp is None:
+        raise HTTPException(status_code=404, detail="peer not found or disabled")
+    d = await peer_health(mp.peer)
+    return {
+        "id": peer_id, "status": d["status"], "took_ms": d["took_ms"],
+        "total": d["total"], "checked_at": d["checked_at"],
+    }
 
 
 @router.get(

@@ -133,13 +133,27 @@ def _cache_set(key: str, data: dict, ttl: int) -> None:
         logger.debug("overview cache write failed for %s: %s", key, exc)
 
 
+async def _cache_get_async(key: str) -> dict | None:
+    """Cache read bounded by a short timeout (a hung Redis is a miss)."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_cache_get, key), _CACHE_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        return None
+
+
+async def peer_health(peer: Peer) -> dict:
+    """Cache-then-live health probe for one peer — the per-peer endpoint's worker.
+
+    The overview itself never calls this (it reads cache only); the client calls
+    ``GET /federation/peers/{id}/health`` for each ``pending`` peer, which runs this
+    and caches the result for subsequent overview reads."""
+    return await _cached_probe(peer)
+
+
 async def _cached_probe(peer: Peer) -> dict:
     """Cache-then-live probe for one peer. Returns the probe dict."""
     key = _cache_key(peer)
-    try:
-        cached = await asyncio.wait_for(asyncio.to_thread(_cache_get, key), _CACHE_TIMEOUT_S)
-    except asyncio.TimeoutError:
-        cached = None
+    cached = await _cache_get_async(key)
     if cached is not None:
         return cached
     status, took_ms, total = await _probe(peer)
@@ -184,35 +198,30 @@ async def catalogues_overview(
     peers_probed = 0
 
     if managed and settings.federation_enabled:
-        # Probe only the enabled peers (concurrently); keep a result per peer.
         enabled = [m for m in managed if m.enabled]
         peers_probed = len(enabled)
-        results: dict[int, tuple] = {}
-        if enabled:
-            budget_s = settings.federation_fanout_timeout_ms / 1000.0
-            tasks = [asyncio.ensure_future(_cached_probe(m.peer)) for m in enabled]
-            _done, pending = await asyncio.wait(tasks, timeout=budget_s)
-            for t in pending:
-                t.cancel()
-            for m, task in zip(enabled, tasks):
-                if task in pending or task.cancelled():
-                    results[id(m)] = ("timeout", int(budget_s * 1000), None, None)
-                elif task.exception() is not None:
-                    logger.warning("federation overview: peer %s probe raised: %r", m.peer.id, task.exception())
-                    results[id(m)] = ("error", 0, None, None)
-                else:
-                    r = task.result()
-                    results[id(m)] = (r["status"], r["took_ms"], r["total"], r["checked_at"])
-
+        # Cache-only reads (fast): the overview never blocks on a live probe, so the
+        # tab renders immediately. An uncached peer is reported "pending"; the client
+        # then fetches its health per-peer (GET /peers/{id}/health), which runs the
+        # live probe and caches it for subsequent overview reads.
+        cached = (
+            await asyncio.gather(*[_cache_get_async(_cache_key(m.peer)) for m in enabled])
+            if enabled else []
+        )
+        cache_by_id = {m.peer.id: c for m, c in zip(enabled, cached)}
         for m in managed:
-            if m.enabled:
-                status, took_ms, total, checked_at = results[id(m)]
-                if status in _RESPONDING:
-                    responding += 1
-                    if total:
-                        reachable_total += total
-            else:
+            if not m.enabled:
                 status, took_ms, total, checked_at = "disabled", 0, None, None
+            else:
+                c = cache_by_id.get(m.peer.id)
+                if c is None:
+                    status, took_ms, total, checked_at = "pending", 0, None, None
+                else:
+                    status, took_ms, total, checked_at = c["status"], c["took_ms"], c["total"], c["checked_at"]
+                    if status in _RESPONDING:
+                        responding += 1
+                        if total:
+                            reachable_total += total
             cats.append(CatalogueOverview(
                 id=m.peer.id, label=m.peer.label, kind="federated", managed_by=m.managed_by,
                 adapter=m.peer.adapter, type_label=_type_label(m.peer),

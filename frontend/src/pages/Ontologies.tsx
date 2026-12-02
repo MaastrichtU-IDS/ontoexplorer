@@ -20,8 +20,8 @@ const Reuse = lazy(() => import('./Reuse').then(m => ({ default: m.Reuse })))
 const Fair = lazy(() => import('./Fair'))
 const FederatedSources = lazy(() => import('./FederatedSources'))
 
-type Tab = 'list' | 'coverage' | 'profiles' | 'compare' | 'reuse' | 'fair' | 'sources'
-const TAB_VALUES: Tab[] = ['list', 'coverage', 'profiles', 'compare', 'reuse', 'fair', 'sources']
+type Tab = 'list' | 'coverage' | 'profiles' | 'compare' | 'reuse' | 'fair' | 'federation'
+const TAB_VALUES: Tab[] = ['list', 'coverage', 'profiles', 'compare', 'reuse', 'fair', 'federation']
 const TAB_LABELS: Record<Tab, string> = {
   list:        'List',
   coverage:    'Coverage',
@@ -29,7 +29,7 @@ const TAB_LABELS: Record<Tab, string> = {
   compare:     'Compare',
   reuse:       'Reuse',
   fair:        'FAIR',
-  sources:     'Sources',
+  federation:  'Federation',
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -456,10 +456,17 @@ export default function Ontologies() {
     enabled: fedEnabled,
   })
   const fedResults: FederatedResult[] = fedEnabled ? (fedData?.federated?.results ?? []) : []
-  const fedCatalogues = fedEnabled ? (fedData?.federated?.catalogues ?? []) : []
-  // Repository filter options: All, this instance, then the federated catalogues that
-  // answered — GitHub catalogue ordered first (right after OntoExplorer).
-  const orderedCats = [...fedCatalogues].sort(
+  // Repository filter options come from the federation overview (the configured
+  // peers), NOT from a search response — so the sources appear as chips even before
+  // any query is typed. Shares the ['federation-catalogues'] cache with the Federation tab.
+  const { data: fedOverview } = useQuery({
+    queryKey: ['federation-catalogues'],
+    queryFn: () => api.federation.catalogues(),
+    staleTime: 60_000,
+  })
+  const fedPeers = (fedOverview?.catalogues ?? []).filter(c => c.kind === 'federated' && c.enabled)
+  // GitHub catalogue ordered first (right after OntoExplorer).
+  const orderedCats = [...fedPeers].sort(
     (a, b) => (a.id === 'github-catalogue' ? 0 : 1) - (b.id === 'github-catalogue' ? 0 : 1),
   )
   const repoOptions = [
@@ -594,7 +601,7 @@ export default function Ontologies() {
           {tab === 'compare' && <Compare />}
           {tab === 'reuse' && <Reuse />}
           {tab === 'fair' && <Fair />}
-          {tab === 'sources' && <FederatedSources onBrowse={browseSource} />}
+          {tab === 'federation' && <FederatedSources onBrowse={browseSource} />}
         </Suspense>
       )}
       {tab === 'list' && <>
@@ -835,8 +842,8 @@ export default function Ontologies() {
             </button>
           )
         })}
-        {fedEnabled && fedCatalogues.length === 0 && (
-          <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>— searching federated catalogues…</span>
+        {fedOverview && fedPeers.length === 0 && (
+          <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>— no federated catalogues configured</span>
         )}
       </div>
       </div>
