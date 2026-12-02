@@ -25,6 +25,12 @@ class FakeRedis:
     def setex(self, key, ttl, value):
         self.store[key] = value
 
+    def delete(self, *keys):
+        n = 0
+        for k in keys:
+            n += 1 if self.store.pop(k, None) is not None else 0
+        return n
+
 
 class FakeSettings:
     federation_enabled = True
@@ -170,3 +176,90 @@ async def test_peer_health_maps_errors(env, monkeypatch):
     _patch_probe(monkeypatch, {"unauth": unauth_h, "broke": broke_h})
     assert (await catalogues.peer_health(unauth))["status"] == "unauthorized"
     assert (await catalogues.peer_health(broke))["status"] == "timeout"
+
+
+# ---------------------------------------------------------------- browse (cache-then-live)
+
+def _stub_adapter(monkeypatch):
+    """Make the browse adapter return one row per call, independent of the doc shape."""
+    from ontoexplorer.modules.federation.models import ArtefactRow, SourceRef
+
+    def adapter_for(_name):
+        def parse(_doc, peer):
+            return [ArtefactRow(
+                iri=f"https://{peer.id}.example.org/onto/x", acronym="X", title="X onto",
+                source_landing_url=f"https://{peer.id}.example.org/x",
+                source=SourceRef(id=peer.id, label=peer.label))]
+        return parse
+    monkeypatch.setattr(catalogues._ad, "adapter_for", adapter_for)
+
+
+def _doc_total(n):
+    return {"@context": {"hydra": "http://www.w3.org/ns/hydra/core#"},
+            "@graph": [{"@type": "hydra:Collection", "hydra:totalItems": n}]}
+
+
+async def test_browse_caches_then_serves_from_cache(env, monkeypatch):
+    peer = _peer("ap")
+    _stub_adapter(monkeypatch)
+    calls = _patch_probe(monkeypatch, {"ap": lambda p, u: _coro(_doc_total(347))})
+
+    out1 = await catalogues.browse_peer_artefacts(peer, 1, 50, None)
+    out2 = await catalogues.browse_peer_artefacts(peer, 1, 50, None)
+    assert out1["status"] == "ok" and out1["total"] == 347 and len(out1["results"]) == 1
+    assert out2["total"] == 347
+    assert calls == ["ap"]  # second call served from the Redis cache, no live fetch
+
+
+async def test_browse_page_and_query_are_separate_cache_keys(env, monkeypatch):
+    peer = _peer("ap")
+    _stub_adapter(monkeypatch)
+    calls = _patch_probe(monkeypatch, {"ap": lambda p, u: _coro(_doc_total(347))})
+
+    await catalogues.browse_peer_artefacts(peer, 1, 50, None)
+    await catalogues.browse_peer_artefacts(peer, 2, 50, None)       # different page
+    await catalogues.browse_peer_artefacts(peer, 1, 50, "bio")      # different q
+    await catalogues.browse_peer_artefacts(peer, 1, 50, None)       # repeat of page 1 → cached
+    assert calls == ["ap", "ap", "ap"]  # three distinct keys fetched once each
+
+
+async def test_browse_does_not_cache_failures(env, monkeypatch):
+    peer = _peer("down")
+
+    async def boom(p, url):
+        raise FederationFetchError("timeout")
+
+    calls = _patch_probe(monkeypatch, {"down": boom})
+    out1 = await catalogues.browse_peer_artefacts(peer, 1, 50, None)
+    out2 = await catalogues.browse_peer_artefacts(peer, 1, 50, None)
+    assert out1["status"] == "timeout" and out1["results"] == []
+    assert calls == ["down", "down"]  # a failure is never pinned → re-fetched each time
+
+
+async def test_warm_peer_browse_refreshes_browse_and_health(env, monkeypatch):
+    peer = _peer("ap")
+    _stub_adapter(monkeypatch)
+    hits = {"n": 0}
+
+    async def h(p, url):
+        hits["n"] += 1
+        return _doc_total(347)
+
+    _patch_probe(monkeypatch, {"ap": h})
+    # Prime the cache, then warm: warm must force a live refetch (use_cache=False) for
+    # both the browse page and the health probe — so two more live fetches.
+    await catalogues.browse_peer_artefacts(peer, 1, 50, None)   # 1 fetch (then cached)
+    await catalogues.peer_health(peer)                          # 1 fetch (then cached)
+    before = hits["n"]
+    res = await catalogues.warm_peer_browse(peer)
+    assert res["browse_status"] == "ok" and res["health_status"] == "ok"
+    assert hits["n"] == before + 2  # browse refetch + health refetch, both bypassing cache
+    # And page-1 is now a cache hit again.
+    await catalogues.browse_peer_artefacts(peer, 1, 50, None)
+    assert hits["n"] == before + 2
+
+
+def _coro(value):
+    async def _c():
+        return value
+    return _c()

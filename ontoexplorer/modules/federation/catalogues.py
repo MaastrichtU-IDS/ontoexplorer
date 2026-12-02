@@ -28,9 +28,15 @@ from ontoexplorer.modules.federation.models import CatalogueOverview
 logger = logging.getLogger(__name__)
 
 _CACHE_PREFIX = "federation:overview"
+_BROWSE_CACHE_PREFIX = "federation:browse"
 # A hung Redis degrades to a cache miss, never eating the fan-out budget.
 _CACHE_TIMEOUT_S = 0.25
 _HYDRA_TOTAL = _ad._HYDRA + "totalItems"
+
+# Page size the warm task pre-caches and the /ontologies list-browse requests.
+# Kept in lock-step with the frontend's browse page size (Ontologies.tsx
+# BROWSE_PAGE_SIZE) so a warmed page-1 is a cache HIT for the first list render.
+BROWSE_WARM_PAGE_SIZE = 50
 
 LOCAL_ID = "local"
 LOCAL_LABEL = "OntoExplorer"
@@ -238,16 +244,45 @@ async def catalogues_overview(
     }
 
 
-async def browse_peer_artefacts(
-    peer: Peer, page: int, page_size: int, q: str | None = None
-) -> dict:
-    """One page of a peer's catalogue for in-app browsing.
+def _browse_cache_key(peer: Peer, page: int, page_size: int, q: str | None) -> str:
+    ql = (q or "").strip().lower()
+    return f"{_BROWSE_CACHE_PREFIX}:{peer.id}:{page}:{page_size}:{ql}"
 
-    GETs ``{base_url}{mod_path}/artefacts?page=&page_size=`` (optionally ``&q=``),
-    authed + SSRF-guarded, and normalises the members to :class:`ArtefactRow` via
-    the peer's adapter. ``total`` is the peer's ``hydra:totalItems`` (or ``None``).
-    Never raises on a peer: a failure yields an empty page with ``status``.
-    """
+
+def _browse_cache_get(key: str) -> dict | None:
+    """Read a cached browse page. Returns the ``{results, total, status}`` dict with
+    ``results`` re-validated to :class:`ArtefactRow`, or ``None`` on any miss/error."""
+    from ontoexplorer.modules.federation.models import ArtefactRow
+
+    try:
+        raw = _redis().get(key)
+        if not raw:
+            return None
+        data = json.loads(raw)
+        return {
+            "results": [ArtefactRow.model_validate(d) for d in data.get("results", [])],
+            "total": data.get("total"),
+            "status": data.get("status", "ok"),
+        }
+    except Exception as exc:  # best-effort: any cache problem is a miss
+        logger.debug("browse cache read failed for %s: %s", key, exc)
+        return None
+
+
+def _browse_cache_set(key: str, out: dict, ttl: int) -> None:
+    try:
+        payload = json.dumps({
+            "results": [r.model_dump(mode="json") for r in out["results"]],
+            "total": out["total"],
+            "status": out["status"],
+        })
+        _redis().setex(key, ttl, payload)
+    except Exception as exc:  # best-effort
+        logger.debug("browse cache write failed for %s: %s", key, exc)
+
+
+async def _browse_live(peer: Peer, page: int, page_size: int, q: str | None) -> dict:
+    """Live fetch of one browse page (no cache). Never raises on a peer."""
     from urllib.parse import urlencode
 
     params = {"page": str(page), "page_size": str(page_size)}
@@ -263,3 +298,62 @@ async def browse_peer_artefacts(
         return {"results": [], "total": None, "status": "error"}
     rows = _ad.adapter_for(peer.adapter)(doc, peer)
     return {"results": rows, "total": _parse_total(doc), "status": "ok"}
+
+
+async def browse_peer_artefacts(
+    peer: Peer, page: int, page_size: int, q: str | None = None, *, use_cache: bool = True
+) -> dict:
+    """One page of a peer's catalogue for in-app browsing (cache-then-live).
+
+    GETs ``{base_url}{mod_path}/artefacts?page=&page_size=`` (optionally ``&q=``),
+    authed + SSRF-guarded, and normalises the members to :class:`ArtefactRow` via
+    the peer's adapter. ``total`` is the peer's ``hydra:totalItems`` (or ``None``).
+    Never raises on a peer: a failure yields an empty page with ``status``.
+
+    A successful page is cached in Redis (``federation_overview_cache_ttl_s``,
+    best-effort) so repeat views — and the pre-warm beat task — make AgroPortal's
+    ~5s cold fetch a one-time cost. Only ``status=="ok"`` pages are cached: a
+    transient failure is never pinned for the TTL. ``use_cache=False`` forces a
+    live fetch (the warm task uses it to refresh, then re-caches)."""
+    key = _browse_cache_key(peer, page, page_size, q)
+    if use_cache:
+        try:
+            cached = await asyncio.wait_for(
+                asyncio.to_thread(_browse_cache_get, key), _CACHE_TIMEOUT_S
+            )
+        except asyncio.TimeoutError:
+            cached = None
+        if cached is not None:
+            return cached
+    out = await _browse_live(peer, page, page_size, q)
+    if out["status"] == "ok":
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(
+                    _browse_cache_set, key, out, get_settings().federation_overview_cache_ttl_s
+                ),
+                _CACHE_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError:
+            pass
+    return out
+
+
+async def warm_peer_browse(peer: Peer, page_size: int = BROWSE_WARM_PAGE_SIZE) -> dict:
+    """Refresh and cache page 1 of a peer's unfiltered browse + its health probe.
+
+    Called by the ``warm_federation_browse`` beat task. Forces a live browse fetch
+    (``use_cache=False``) so the cache is refreshed within its TTL, and re-runs the
+    health probe (which the overview and the ``pending`` per-peer fetch read). Never
+    raises on a peer."""
+    browse = await browse_peer_artefacts(peer, 1, page_size, None, use_cache=False)
+    # Refresh the overview's cached health too (clear first so _cached_probe re-probes).
+    try:
+        await asyncio.wait_for(
+            asyncio.to_thread(lambda: _redis().delete(_cache_key(peer))), _CACHE_TIMEOUT_S
+        )
+    except Exception:
+        pass
+    health = await _cached_probe(peer)
+    return {"browse_status": browse["status"], "browse_total": browse["total"],
+            "health_status": health["status"]}
