@@ -66,14 +66,26 @@ test('renders local + federated cards with counts and health', async () => {
   expect(screen.getByText('🔑 authenticated')).toBeInTheDocument()
 })
 
-test('"Search this source" calls onBrowse with the peer id', async () => {
+test('federated "Browse →" opens the in-app peer panel', async () => {
   vi.spyOn(api.federation, 'catalogues').mockResolvedValue(overview())
-  const onBrowse = renderTab()
+  const browse = vi.spyOn(api.federation, 'browsePeer').mockResolvedValue({
+    peer: { id: 'github-catalogue', label: 'OntoExplorer GitHub Catalogue' },
+    results: [{
+      iri: 'http://x/onto/FOO', acronym: 'FOO', title: 'Foo Ontology', description: 'desc',
+      publisher: null, license: null, homepage: null,
+      source_landing_url: 'http://gh.example.org/ontologies/FOO',
+      source: { id: 'github-catalogue', label: 'OntoExplorer GitHub Catalogue' }, remote: true,
+    }],
+    total: 131, status: 'ok', page: 1, page_size: 25,
+  })
+  renderTab()
   await screen.findByText('OntoExplorer GitHub Catalogue')
-
-  const searchBtns = screen.getAllByText('Search this source →')
-  fireEvent.click(searchBtns[0])  // GitHub catalogue is first federated card
-  expect(onBrowse).toHaveBeenCalledWith('github-catalogue')
+  fireEvent.click(screen.getAllByText('Browse →')[0]) // GitHub is the first federated card
+  // the panel loads the peer's catalogue in-app
+  await screen.findByText('Foo Ontology')
+  expect(browse).toHaveBeenCalledWith('github-catalogue', expect.objectContaining({ page: 1 }))
+  expect(screen.getByText('← All sources')).toBeInTheDocument()
+  expect(screen.getByText('131 ontologies')).toBeInTheDocument()
 })
 
 test('"Browse all" on the local card browses local', async () => {
@@ -180,7 +192,7 @@ test('Browse link de-templates ui_url (no literal {acronym})', async () => {
   vi.spyOn(api.federation, 'catalogues').mockResolvedValue(overview())
   renderTab()
   await screen.findByText('OntoExplorer GitHub Catalogue')
-  const hrefs = screen.getAllByText('Browse ↗').map(el => el.closest('a')!.getAttribute('href'))
+  const hrefs = screen.getAllByText('Open ↗').map(el => el.closest('a')!.getAttribute('href'))
   expect(hrefs).toContain('https://gh.example.org/ontologies') // ui_url template → catalogue page
   expect(hrefs).toContain('https://data.agroportal.eu')        // ui_url null → base_url fallback
   hrefs.forEach(h => expect(h).not.toContain('{'))

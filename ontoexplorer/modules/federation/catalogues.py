@@ -227,3 +227,30 @@ async def catalogues_overview(
         "reachable_total": reachable_total,
         "federation_enabled": settings.federation_enabled,
     }
+
+
+async def browse_peer_artefacts(
+    peer: Peer, page: int, page_size: int, q: str | None = None
+) -> dict:
+    """One page of a peer's catalogue for in-app browsing.
+
+    GETs ``{base_url}{mod_path}/artefacts?page=&page_size=`` (optionally ``&q=``),
+    authed + SSRF-guarded, and normalises the members to :class:`ArtefactRow` via
+    the peer's adapter. ``total`` is the peer's ``hydra:totalItems`` (or ``None``).
+    Never raises on a peer: a failure yields an empty page with ``status``.
+    """
+    from urllib.parse import urlencode
+
+    params = {"page": str(page), "page_size": str(page_size)}
+    if q and q.strip():
+        params["q"] = q.strip()
+    url = f"{_mod_root(peer)}/artefacts?{urlencode(params)}"
+    try:
+        doc = await client.fetch_mod_json(peer, url)
+    except FederationFetchError as exc:
+        status = {"timeout": "timeout", "unauthorized": "unauthorized"}.get(exc.reason, "error")
+        return {"results": [], "total": None, "status": status}
+    except Exception:
+        return {"results": [], "total": None, "status": "error"}
+    rows = _ad.adapter_for(peer.adapter)(doc, peer)
+    return {"results": rows, "total": _parse_total(doc), "status": "ok"}
