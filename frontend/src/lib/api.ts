@@ -1569,6 +1569,16 @@ export interface FederationPeerAdmin extends FederationPeerInput {
   created_at: string | null
 }
 
+// GET /federation/peers/{id}/artefacts — in-app browse of one peer's catalogue.
+export interface PeerBrowse {
+  peer: { id: string; label: string }
+  results: FederatedResult[]
+  total: number | null
+  status: CatalogueStatus
+  page: number
+  page_size: number
+}
+
 export const api = {
   entities: {
     list: (p: EntityListParams) =>
@@ -1921,6 +1931,15 @@ export const api = {
       request<FederationPeerAdmin>(`/federation/peers/${encodeURIComponent(peerId)}`, { method: 'PATCH', body: JSON.stringify(body) }),
     deletePeer: (peerId: string) =>
       request<void>(`/federation/peers/${encodeURIComponent(peerId)}`, { method: 'DELETE' }),
+    // In-app browse of one peer's catalogue (paged).
+    browsePeer: (peerId: string, opts?: { page?: number; pageSize?: number; q?: string }) => {
+      const p = new URLSearchParams()
+      if (opts?.page) p.set('page', String(opts.page))
+      if (opts?.pageSize) p.set('page_size', String(opts.pageSize))
+      if (opts?.q) p.set('q', opts.q)
+      const qs = p.toString()
+      return request<PeerBrowse>(`/federation/peers/${encodeURIComponent(peerId)}/artefacts${qs ? '?' + qs : ''}`)
+    },
   },
 
   // Dashboard-selectable reasoner profiles (non-archived). Admin CRUD lives under api.admin.

@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,7 +26,7 @@ from ontoexplorer.api.mod import _ready_ontologies_with_latest
 from ontoexplorer.clients.fetch_guard import _default_resolver, is_forbidden_ip
 from ontoexplorer.database import get_db
 from ontoexplorer.models.db import FederationPeer, FederationPeerOverride, User
-from ontoexplorer.modules.federation.catalogues import catalogues_overview
+from ontoexplorer.modules.federation.catalogues import browse_peer_artefacts, catalogues_overview
 from ontoexplorer.modules.federation.config import get_federation_peers
 from ontoexplorer.modules.federation.registry import get_managed_peers
 
@@ -54,6 +54,34 @@ async def federation_catalogues(db: AsyncSession = Depends(get_db)):
     _pairs, local_total = await _ready_ontologies_with_latest(db, page=1, page_size=1)
     managed = await get_managed_peers(db)
     return await catalogues_overview(local_total, managed=managed)
+
+
+@router.get(
+    "/peers/{peer_id}/artefacts",
+    summary="Browse one federated peer's catalogue in-app (paged)",
+)
+async def browse_peer(
+    peer_id: str,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    q: str | None = Query(None, description="Optional keyword filter (passed to the peer)"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Page through a single federated peer's artefacts without a cross-source
+    search. Proxies the peer's public MOD-API collection (SSRF-guarded, authed)
+    and normalises the members to the same shape as federated search results."""
+    mp = next((m for m in await get_managed_peers(db) if m.peer.id == peer_id and m.enabled), None)
+    if mp is None:
+        raise HTTPException(status_code=404, detail="peer not found or disabled")
+    out = await browse_peer_artefacts(mp.peer, page, page_size, q)
+    return {
+        "peer": {"id": mp.peer.id, "label": mp.peer.label},
+        "results": [r.model_dump(mode="json") for r in out["results"]],
+        "total": out["total"],
+        "status": out["status"],
+        "page": page,
+        "page_size": page_size,
+    }
 
 
 # ----------------------------------------------------------------- admin peer CRUD

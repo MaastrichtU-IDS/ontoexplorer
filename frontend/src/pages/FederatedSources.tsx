@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type CatalogueOverview, type FederationPeerInput } from '../lib/api'
 import { useAuth } from '../hooks/useAuth'
@@ -107,7 +107,7 @@ interface AdminControls {
   onEdit: () => void
 }
 
-function Card({ c, onBrowse, admin }: { c: CatalogueOverview; onBrowse: (id: string) => void; admin?: AdminControls }) {
+function Card({ c, onBrowse, onOpenInApp, admin }: { c: CatalogueOverview; onBrowse: (id: string) => void; onOpenInApp?: (c: CatalogueOverview) => void; admin?: AdminControls }) {
   const isLocal = c.kind === 'local'
   const h = health(c)
   const open = browseUrl(c.ui_url, c.base_url)
@@ -155,11 +155,11 @@ function Card({ c, onBrowse, admin }: { c: CatalogueOverview; onBrowse: (id: str
       {isLocal && <div style={{ fontSize: 12.5, color: 'var(--text-dim)', margin: '7px 0 12px', flex: 1 }}>The catalogue you’re browsing — indexed, reasoned, embedded and FAIR-assessed here.</div>}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 'auto' }}>
-        <button style={btn(true)} onClick={() => onBrowse(c.id)}>
-          {isLocal ? 'Browse all' : 'Search this source →'}
+        <button style={btn(true)} onClick={() => (isLocal ? onBrowse(c.id) : onOpenInApp?.(c))}>
+          {isLocal ? 'Browse all' : 'Browse →'}
         </button>
         {!isLocal && open && (
-          <a style={btn()} href={open} target="_blank" rel="noopener noreferrer" title={`Browse ${c.label} on its own site`}>Browse ↗</a>
+          <a style={btn()} href={open} target="_blank" rel="noopener noreferrer" title={`Open ${c.label} on its own site`}>Open ↗</a>
         )}
       </div>
 
@@ -248,6 +248,81 @@ function AddPeerForm({ busy, initial, isEdit, onCancel, onSubmit }: {
   )
 }
 
+const BROWSE_PAGE_SIZE = 25
+
+function BrowsePeer({ peer, onBack }: { peer: { id: string; label: string }; onBack: () => void }) {
+  const [page, setPage] = useState(1)
+  const [q, setQ] = useState('')
+  const [debouncedQ, setDebouncedQ] = useState('')
+  // debounce the search box; reset to page 1 whenever the settled query changes
+  useDebouncedReset(q, (v) => { setDebouncedQ(v); setPage(1) })
+
+  const { data, isLoading, isError, isFetching } = useQuery({
+    queryKey: ['peer-browse', peer.id, page, debouncedQ],
+    queryFn: () => api.federation.browsePeer(peer.id, { page, pageSize: BROWSE_PAGE_SIZE, q: debouncedQ || undefined }),
+    staleTime: 60_000,
+  })
+
+  const total = data?.total ?? null
+  const results = data?.results ?? []
+  const lastPage = total != null ? Math.max(1, Math.ceil(total / BROWSE_PAGE_SIZE)) : null
+  const hasNext = lastPage != null ? page < lastPage : results.length === BROWSE_PAGE_SIZE
+
+  return (
+    <div>
+      <button onClick={onBack} style={{ ...btn(), fontSize: 12.5, marginBottom: 14 }}>← All sources</button>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+        <h2 style={{ fontSize: 18, margin: 0 }}>{peer.label}</h2>
+        {total != null && <span style={{ fontSize: 12.5, color: 'var(--text-dim)' }}>{total.toLocaleString()} ontologies</span>}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '8px 12px', marginBottom: 14 }}>
+        <span style={{ color: 'var(--text-dim)' }}>⌕</span>
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder={`Filter ${peer.label}…`}
+          style={{ flex: 1, background: 'none', border: 'none', color: 'var(--text)', fontSize: 'var(--font-size-base)', outline: 'none' }} />
+        {q && <button onClick={() => setQ('')} style={{ color: 'var(--text-dim)', fontSize: 12, padding: '2px 6px' }}>✕</button>}
+      </div>
+
+      {isLoading && <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Loading…</p>}
+      {isError && <p style={{ color: 'var(--od-red, #c0392b)', fontSize: 'var(--font-size-sm)' }}>Could not reach {peer.label}.</p>}
+      {!isLoading && !isError && results.length === 0 && (
+        <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>No ontologies{debouncedQ ? ` matching “${debouncedQ}”` : ''}.</p>
+      )}
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, opacity: isFetching ? 0.6 : 1 }}>
+        {results.map(r => (
+          <div key={r.iri} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '12px 14px', background: 'var(--bg)' }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+              {r.source_landing_url
+                ? <a href={r.source_landing_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--accent)', textDecoration: 'none' }}>{r.title || r.acronym || r.iri}</a>
+                : <span style={{ fontSize: 14.5, fontWeight: 600 }}>{r.title || r.acronym || r.iri}</span>}
+              {r.acronym && <span style={chip({ color: 'var(--od-cyan, var(--accent))', borderColor: 'var(--od-cyan, var(--accent))' })}>{r.acronym}</span>}
+            </div>
+            {r.description && <p style={{ fontSize: 12.5, color: 'var(--text-dim)', margin: '4px 0 0', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{r.description}</p>}
+          </div>
+        ))}
+      </div>
+
+      {(page > 1 || hasNext) && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 16 }}>
+          <button style={{ ...btn(), fontSize: 12.5 }} disabled={page <= 1 || isFetching} onClick={() => setPage(p => Math.max(1, p - 1))}>← Prev</button>
+          <span style={{ fontSize: 12.5, color: 'var(--text-dim)' }}>Page {page}{lastPage != null ? ` of ${lastPage}` : ''}</span>
+          <button style={{ ...btn(), fontSize: 12.5 }} disabled={!hasNext || isFetching} onClick={() => setPage(p => p + 1)}>Next →</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Debounce a value and run an effect when the settled value changes.
+function useDebouncedReset(value: string, onSettled: (v: string) => void) {
+  const ref = useRef(onSettled)
+  ref.current = onSettled
+  useEffect(() => {
+    const t = setTimeout(() => ref.current(value.trim()), 300)
+    return () => clearTimeout(t)
+  }, [value])
+}
+
 export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) => void }) {
   const { user } = useAuth()
   const isAdmin = !!user?.is_admin
@@ -255,6 +330,7 @@ export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) 
   const [busyId, setBusyId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [editInit, setEditInit] = useState<Record<string, string> | null>(null)
+  const [browsing, setBrowsing] = useState<{ id: string; label: string } | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
   const { data, isLoading, isError } = useQuery({
@@ -304,6 +380,7 @@ export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) 
     }
   }
 
+  if (browsing) return <BrowsePeer peer={browsing} onBack={() => setBrowsing(null)} />
   if (isLoading) return <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Probing catalogues…</p>
   if (isError || !data) return <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Could not load the catalogues overview.</p>
 
@@ -356,7 +433,7 @@ export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) 
         {peers.length > 0 && (
           <div style={gridStyle}>
             {peers.map(c => (
-              <Card key={c.id} c={c} onBrowse={onBrowse}
+              <Card key={c.id} c={c} onBrowse={onBrowse} onOpenInApp={() => setBrowsing({ id: c.id, label: c.label })}
                 admin={isAdmin ? { busy: busyId === c.id, onToggle: () => toggle(c), onRemove: () => remove(c), onEdit: () => startEdit(c) } : undefined} />
             ))}
           </div>

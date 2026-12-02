@@ -122,3 +122,63 @@ async def test_patch_config_peer_rejects_other_fields(admin_client, monkeypatch)
                         lambda: [Peer(id="agro", label="Agro", base_url="https://cfg.example.org")])
     r = await admin_client.patch("/api/v1/federation/peers/agro", json={"label": "Renamed"})
     assert r.status_code == 422 and "config peer" in r.text
+
+
+_BROWSE_DOC = {
+    "@context": {"hydra": "http://www.w3.org/ns/hydra/core#",
+                 "dcterms": "http://purl.org/dc/terms/", "mod": "https://w3id.org/mod#"},
+    "@graph": [
+        {"@id": "https://iof.example.org/onto/CROP", "@type": "mod:SemanticArtefact",
+         "dcterms:title": "Crop Ontology", "mod:acronym": "CROP"},
+        {"@type": "hydra:Collection",
+         "hydra:member": [{"@id": "https://iof.example.org/onto/CROP"}],
+         "hydra:totalItems": 42},
+    ],
+}
+
+
+async def _add_db_peer(db_session, enabled=True):
+    from ontoexplorer.models.db import FederationPeer
+    db_session.add(FederationPeer(peer_id="iof", label="IOF", base_url="https://iof.example.org",
+                                  mod_path="/mod", adapter="mod", enabled=enabled))
+    await db_session.commit()
+
+
+async def test_browse_peer_returns_paged_artefacts(client, db_session, monkeypatch):
+    from ontoexplorer.modules.federation import catalogues
+    await _add_db_peer(db_session)
+
+    async def fake_fetch(peer, url, *, transport=None):
+        assert "page=2" in str(url) and "page_size=10" in str(url)
+        return _BROWSE_DOC
+    monkeypatch.setattr(catalogues.client, "fetch_mod_json", fake_fetch)
+
+    r = await client.get("/api/v1/federation/peers/iof/artefacts?page=2&page_size=10")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["peer"] == {"id": "iof", "label": "IOF"}
+    assert body["total"] == 42 and body["page"] == 2 and body["page_size"] == 10
+    assert [a["acronym"] for a in body["results"]] == ["CROP"]
+    assert body["results"][0]["title"] == "Crop Ontology"
+
+
+async def test_browse_unknown_peer_404(client):
+    assert (await client.get("/api/v1/federation/peers/nope/artefacts")).status_code == 404
+
+
+async def test_browse_disabled_peer_404(client, db_session):
+    await _add_db_peer(db_session, enabled=False)
+    assert (await client.get("/api/v1/federation/peers/iof/artefacts")).status_code == 404
+
+
+async def test_browse_peer_failure_is_empty_not_error(client, db_session, monkeypatch):
+    from ontoexplorer.modules.federation import catalogues
+    from ontoexplorer.modules.federation.client import FederationFetchError
+    await _add_db_peer(db_session)
+
+    async def boom(peer, url, *, transport=None):
+        raise FederationFetchError("timeout")
+    monkeypatch.setattr(catalogues.client, "fetch_mod_json", boom)
+
+    r = await client.get("/api/v1/federation/peers/iof/artefacts")
+    assert r.status_code == 200 and r.json()["results"] == [] and r.json()["status"] == "timeout"
