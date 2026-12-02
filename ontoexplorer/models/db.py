@@ -775,3 +775,20 @@ class FederationPeer(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class FederationPeerOverride(Base):
+    """Admin override of a *config* peer's enabled state (Phase 2).
+
+    Config peers (FEDERATION_PEERS_JSON) are immutable, but an admin may disable
+    one from the UI. That toggle is stored here (keyed by the config peer_id) —
+    the only mutable aspect of a config peer. DB peers carry their own ``enabled``
+    on :class:`FederationPeer` and never use this table."""
+
+    __tablename__ = "federation_peer_overrides"
+
+    peer_id: Mapped[str] = mapped_column(String, primary_key=True)
+    disabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

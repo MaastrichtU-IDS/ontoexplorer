@@ -25,7 +25,7 @@ from ontoexplorer.api.admin._common import _require_admin
 from ontoexplorer.api.mod import _ready_ontologies_with_latest
 from ontoexplorer.clients.fetch_guard import _default_resolver, is_forbidden_ip
 from ontoexplorer.database import get_db
-from ontoexplorer.models.db import FederationPeer, User
+from ontoexplorer.models.db import FederationPeer, FederationPeerOverride, User
 from ontoexplorer.modules.federation.catalogues import catalogues_overview
 from ontoexplorer.modules.federation.config import get_federation_peers
 from ontoexplorer.modules.federation.registry import get_managed_peers
@@ -191,12 +191,33 @@ async def create_peer(
     return _peer_out(row)
 
 
-@router.patch("/peers/{peer_id}", summary="Edit a federated peer or toggle enabled (admin)")
+async def _set_config_disabled(db: AsyncSession, peer_id: str, *, disabled: bool, user_id: str) -> None:
+    row = (await db.execute(
+        select(FederationPeerOverride).where(FederationPeerOverride.peer_id == peer_id)
+    )).scalar_one_or_none()
+    if row is None:
+        db.add(FederationPeerOverride(peer_id=peer_id, disabled=disabled, updated_by=user_id))
+    else:
+        row.disabled = disabled
+        row.updated_by = user_id
+    await db.commit()
+
+
+@router.patch("/peers/{peer_id}", summary="Edit a DB peer, or toggle a config peer's enabled (admin)")
 async def update_peer(
-    peer_id: str, body: PeerPatch, _: User = Depends(_require_admin), db: AsyncSession = Depends(get_db)
+    peer_id: str, body: PeerPatch, user: User = Depends(_require_admin), db: AsyncSession = Depends(get_db)
 ):
-    row = await _get_row(db, peer_id)
     changes = body.model_dump(exclude_unset=True)
+    # Config peers are immutable except for an admin enable/disable, stored as an override.
+    if any(p.id == peer_id for p in get_federation_peers()):
+        extra = set(changes) - {"enabled"}
+        if extra:
+            raise _bad(f"only 'enabled' can be changed on a config peer (not {sorted(extra)})")
+        if "enabled" not in changes:
+            raise _bad("nothing to change")
+        await _set_config_disabled(db, peer_id, disabled=not changes["enabled"], user_id=user.id)
+        return {"peer_id": peer_id, "managed_by": "config", "enabled": bool(changes["enabled"])}
+    row = await _get_row(db, peer_id)
     _validate_fields(changes)
     for k, v in changes.items():
         setattr(row, k, v)

@@ -23,8 +23,9 @@ async def _clean_peers(db_session):
     # The in-memory engine is session-scoped, so rows persist across tests; start clean.
     from sqlalchemy import delete
 
-    from ontoexplorer.models.db import FederationPeer
+    from ontoexplorer.models.db import FederationPeer, FederationPeerOverride
     await db_session.execute(delete(FederationPeer))
+    await db_session.execute(delete(FederationPeerOverride))
     await db_session.commit()
     yield
 
@@ -103,3 +104,21 @@ async def test_delete_missing_is_404(admin_client):
 async def test_non_admin_cannot_create(client):
     r = await client.post("/api/v1/federation/peers", json=_body())
     assert r.status_code in (401, 403)
+
+
+async def test_patch_config_peer_toggles_enabled(admin_client, monkeypatch):
+    monkeypatch.setattr(federation, "get_federation_peers",
+                        lambda: [Peer(id="agro", label="Agro", base_url="https://cfg.example.org")])
+    r = await admin_client.patch("/api/v1/federation/peers/agro", json={"enabled": False})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"peer_id": "agro", "managed_by": "config", "enabled": False}
+    # re-enable
+    r = await admin_client.patch("/api/v1/federation/peers/agro", json={"enabled": True})
+    assert r.status_code == 200 and r.json()["enabled"] is True
+
+
+async def test_patch_config_peer_rejects_other_fields(admin_client, monkeypatch):
+    monkeypatch.setattr(federation, "get_federation_peers",
+                        lambda: [Peer(id="agro", label="Agro", base_url="https://cfg.example.org")])
+    r = await admin_client.patch("/api/v1/federation/peers/agro", json={"label": "Renamed"})
+    assert r.status_code == 422 and "config peer" in r.text

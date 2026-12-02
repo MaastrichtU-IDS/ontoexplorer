@@ -104,6 +104,7 @@ interface AdminControls {
   busy: boolean
   onToggle: () => void
   onRemove: () => void
+  onEdit: () => void
 }
 
 function Card({ c, onBrowse, admin }: { c: CatalogueOverview; onBrowse: (id: string) => void; admin?: AdminControls }) {
@@ -162,15 +163,17 @@ function Card({ c, onBrowse, admin }: { c: CatalogueOverview; onBrowse: (id: str
         )}
       </div>
 
-      {admin && c.managed_by === 'db' && (
+      {admin && !isLocal && (
         <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center', marginTop: 12, paddingTop: 11, borderTop: '1px dashed var(--border)' }}>
-          <span style={{ fontSize: 10.5, color: 'var(--text-dim)', marginRight: 2 }}>DB peer:</span>
+          <span style={{ fontSize: 10.5, color: 'var(--text-dim)', marginRight: 2 }}>{c.managed_by === 'config' ? 'Config peer:' : 'DB peer:'}</span>
           <button style={{ ...btn(!c.enabled), fontSize: 11.5, padding: '4px 9px' }} disabled={admin.busy} onClick={admin.onToggle}>
             {c.enabled ? 'Disable' : 'Enable'}
           </button>
-          <button style={{ ...btn(), fontSize: 11.5, padding: '4px 9px', color: 'var(--od-red, #c0392b)' }} disabled={admin.busy} onClick={admin.onRemove}>
-            Remove
-          </button>
+          {c.managed_by === 'db' && <>
+            <button style={{ ...btn(), fontSize: 11.5, padding: '4px 9px' }} disabled={admin.busy} onClick={admin.onEdit}>Edit</button>
+            <button style={{ ...btn(), fontSize: 11.5, padding: '4px 9px', color: 'var(--od-red, #c0392b)' }} disabled={admin.busy} onClick={admin.onRemove}>Remove</button>
+          </>}
+          {c.managed_by === 'config' && <span style={{ fontSize: 10.5, color: 'var(--text-dim)' }}>edit/remove in FEDERATION_PEERS_JSON</span>}
         </div>
       )}
     </div>
@@ -182,10 +185,13 @@ const inputStyle: React.CSSProperties = {
   background: 'var(--bg-secondary)', color: 'var(--text)', width: '100%',
 }
 
-function AddPeerForm({ busy, onCancel, onSubmit }: { busy: boolean; onCancel: () => void; onSubmit: (b: FederationPeerInput) => void }) {
+function AddPeerForm({ busy, initial, isEdit, onCancel, onSubmit }: {
+  busy: boolean; initial?: Record<string, string>; isEdit?: boolean
+  onCancel: () => void; onSubmit: (b: FederationPeerInput) => void
+}) {
   const [f, setF] = useState<Record<string, string>>({
     peer_id: '', label: '', base_url: '', mod_path: '/mod', adapter: 'mod', ui_url: '',
-    auth_kind: '', auth_secret_ref: '', auth_name: '',
+    auth_kind: '', auth_secret_ref: '', auth_name: '', ...initial,
   })
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value })
   const field = (label: string, node: React.ReactNode, hint?: string) => (
@@ -211,10 +217,10 @@ function AddPeerForm({ busy, onCancel, onSubmit }: { busy: boolean; onCancel: ()
   const ready = f.peer_id.trim() && f.label.trim() && f.base_url.trim()
   return (
     <div style={{ border: '1px solid var(--accent)', borderRadius: 'var(--radius)', background: 'var(--bg-secondary)', padding: 16, marginBottom: 14 }}>
-      <h4 style={{ margin: '0 0 12px', fontSize: 14 }}>Add federated peer</h4>
+      <h4 style={{ margin: '0 0 12px', fontSize: 14 }}>{isEdit ? 'Edit federated peer' : 'Add federated peer'}</h4>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 11 }}>
         {field('Label', <input style={inputStyle} value={f.label} onChange={set('label')} placeholder="Industry Ontology Library" />)}
-        {field('Peer id (slug)', <input style={inputStyle} value={f.peer_id} onChange={set('peer_id')} placeholder="iof-library" />)}
+        {field('Peer id (slug)', <input style={{ ...inputStyle, opacity: isEdit ? 0.6 : 1 }} value={f.peer_id} onChange={set('peer_id')} disabled={isEdit} placeholder="iof-library" />, isEdit ? 'the id cannot be changed' : undefined)}
         {field('Base URL', <input style={inputStyle} value={f.base_url} onChange={set('base_url')} placeholder="https://ontologies.example.org" />, 'https only · validated against the SSRF guard')}
         {field('MOD-API path', <input style={inputStyle} value={f.mod_path} onChange={set('mod_path')} />)}
         {field('Adapter', (
@@ -235,7 +241,7 @@ function AddPeerForm({ busy, onCancel, onSubmit }: { busy: boolean; onCancel: ()
         {f.auth_kind === 'apikey_param' && field('Query-param name', <input style={inputStyle} value={f.auth_name} onChange={set('auth_name')} placeholder="apikey" />)}
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 13 }}>
-        <button style={btn(true)} disabled={busy || !ready} onClick={submit}>{busy ? 'Adding…' : 'Add peer'}</button>
+        <button style={btn(true)} disabled={busy || !ready} onClick={submit}>{busy ? 'Saving…' : isEdit ? 'Save changes' : 'Add peer'}</button>
         <button style={btn()} disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
     </div>
@@ -248,6 +254,7 @@ export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) 
   const qc = useQueryClient()
   const [busyId, setBusyId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [editInit, setEditInit] = useState<Record<string, string> | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
   const { data, isLoading, isError } = useQuery({
@@ -268,7 +275,34 @@ export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) 
     if (typeof window !== 'undefined' && !window.confirm(`Remove federated peer "${c.label}"?`)) return
     run(c.id, () => api.federation.deletePeer(c.id))
   }
-  const create = (body: FederationPeerInput) => run('__new__', async () => { await api.federation.createPeer(body); setAdding(false) })
+  // Edit a DB peer: fetch its full record (incl. mod_path/timeout/auth the overview
+  // card omits) to prefill the form, then PATCH on save.
+  async function startEdit(c: CatalogueOverview) {
+    setErr(null); setAdding(false)
+    try {
+      const { peers } = await api.federation.listPeers()
+      const p = peers.find(x => x.peer_id === c.id)
+      if (!p) { setErr('Peer not found'); return }
+      setEditInit({
+        peer_id: p.peer_id, label: p.label, base_url: p.base_url,
+        mod_path: p.mod_path ?? '/mod', adapter: p.adapter ?? 'mod', ui_url: p.ui_url ?? '',
+        auth_kind: p.auth_kind ?? '', auth_secret_ref: p.auth_secret_ref ?? '', auth_name: p.auth_name ?? '',
+      })
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not load peer') }
+  }
+  const submitForm = (body: FederationPeerInput) => {
+    if (editInit) {
+      const id = editInit.peer_id
+      run(id, async () => {
+        const { peer_id: _drop, ...patch } = body  // peer_id is immutable
+        void _drop
+        await api.federation.updatePeer(id, patch)
+        setEditInit(null)
+      })
+    } else {
+      run('__new__', async () => { await api.federation.createPeer(body); setAdding(false) })
+    }
+  }
 
   if (isLoading) return <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Probing catalogues…</p>
   if (isError || !data) return <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Could not load the catalogues overview.</p>
@@ -312,17 +346,18 @@ export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) 
       {data.federation_enabled && (peers.length > 0 || isAdmin) && <>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '24px 0 10px' }}>
           <span style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)', fontWeight: 600 }}>Federated catalogues</span>
-          {isAdmin && !adding && (
-            <button style={{ ...btn(), fontSize: 12.5, color: 'var(--accent)', borderColor: 'var(--accent)' }} onClick={() => { setErr(null); setAdding(true) }}>+ Add peer</button>
+          {isAdmin && !adding && !editInit && (
+            <button style={{ ...btn(), fontSize: 12.5, color: 'var(--accent)', borderColor: 'var(--accent)' }} onClick={() => { setErr(null); setEditInit(null); setAdding(true) }}>+ Add peer</button>
           )}
         </div>
         {err && <div style={{ fontSize: 12.5, color: 'var(--od-red, #c0392b)', marginBottom: 10 }}>{err}</div>}
-        {isAdmin && adding && <AddPeerForm busy={busyId === '__new__'} onCancel={() => setAdding(false)} onSubmit={create} />}
+        {isAdmin && adding && <AddPeerForm busy={busyId === '__new__'} onCancel={() => setAdding(false)} onSubmit={submitForm} />}
+        {isAdmin && editInit && <AddPeerForm busy={busyId === editInit.peer_id} initial={editInit} isEdit onCancel={() => setEditInit(null)} onSubmit={submitForm} />}
         {peers.length > 0 && (
           <div style={gridStyle}>
             {peers.map(c => (
               <Card key={c.id} c={c} onBrowse={onBrowse}
-                admin={isAdmin ? { busy: busyId === c.id, onToggle: () => toggle(c), onRemove: () => remove(c) } : undefined} />
+                admin={isAdmin ? { busy: busyId === c.id, onToggle: () => toggle(c), onRemove: () => remove(c), onEdit: () => startEdit(c) } : undefined} />
             ))}
           </div>
         )}

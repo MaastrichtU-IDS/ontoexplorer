@@ -15,7 +15,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ontoexplorer.models.db import FederationPeer
+from ontoexplorer.models.db import FederationPeer, FederationPeerOverride
 from ontoexplorer.modules.federation.config import (
     ManagedPeer,
     Peer,
@@ -43,7 +43,16 @@ async def get_managed_peers(db: AsyncSession) -> list[ManagedPeer]:
     A DB row whose ``peer_id`` collides with a config peer is skipped — config
     wins (create-time validation normally prevents this, but a config peer added
     after a DB peer could collide, so the merge is defensive)."""
-    config = [ManagedPeer(p, enabled=True, managed_by="config") for p in get_federation_peers()]
+    # A config peer is enabled unless an admin disabled it (override row).
+    disabled_cfg = {
+        o.peer_id for o in (
+            await db.execute(select(FederationPeerOverride).where(FederationPeerOverride.disabled.is_(True)))
+        ).scalars().all()
+    }
+    config = [
+        ManagedPeer(p, enabled=p.id not in disabled_cfg, managed_by="config")
+        for p in get_federation_peers()
+    ]
     config_ids = {mp.peer.id for mp in config}
     rows = (
         await db.execute(select(FederationPeer).order_by(FederationPeer.created_at))
