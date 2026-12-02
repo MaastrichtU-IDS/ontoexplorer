@@ -1522,7 +1522,15 @@ export interface FederatedBlock {
 }
 
 // GET /federation/catalogues — the directory behind the /ontologies Sources tab.
-export type CatalogueStatus = 'local' | 'ok' | 'empty' | 'timeout' | 'error' | 'unauthorized' | 'disabled'
+export type CatalogueStatus = 'local' | 'ok' | 'empty' | 'timeout' | 'error' | 'unauthorized' | 'disabled' | 'pending'
+
+export interface PeerHealth {
+  id: string
+  status: CatalogueStatus
+  took_ms: number
+  total: number | null
+  checked_at: string | null
+}
 
 export interface CatalogueOverview {
   id: string
@@ -1921,8 +1929,12 @@ export const api = {
   },
 
   federation: {
-    // The catalogues directory (local + federated peers, with health + counts).
+    // The catalogues directory (local + federated peers). Renders instantly:
+    // uncached peers come back status 'pending' — fetch each one's health below.
     catalogues: () => request<CataloguesOverview>('/federation/catalogues'),
+    // Live health + count probe for one peer (cache-then-live).
+    peerHealth: (peerId: string) =>
+      request<PeerHealth>(`/federation/peers/${encodeURIComponent(peerId)}/health`),
     // Admin peer CRUD (DB peers of the hybrid roster).
     listPeers: () => request<{ peers: FederationPeerAdmin[] }>('/federation/peers'),
     createPeer: (body: FederationPeerInput) =>

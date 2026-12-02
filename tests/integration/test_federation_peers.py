@@ -182,3 +182,21 @@ async def test_browse_peer_failure_is_empty_not_error(client, db_session, monkey
 
     r = await client.get("/api/v1/federation/peers/iof/artefacts")
     assert r.status_code == 200 and r.json()["results"] == [] and r.json()["status"] == "timeout"
+
+
+async def test_peer_health_endpoint(client, db_session, monkeypatch):
+    from ontoexplorer.modules.federation import catalogues
+    await _add_db_peer(db_session)
+
+    async def fake_fetch(peer, url, *, transport=None):
+        return {"@context": {"hydra": "http://www.w3.org/ns/hydra/core#"},
+                "@graph": [{"@type": "hydra:Collection", "hydra:totalItems": 7}]}
+    monkeypatch.setattr(catalogues.client, "fetch_mod_json", fake_fetch)
+
+    r = await client.get("/api/v1/federation/peers/iof/health")
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == "iof" and r.json()["status"] == "ok" and r.json()["total"] == 7
+
+
+async def test_peer_health_unknown_404(client):
+    assert (await client.get("/api/v1/federation/peers/nope/health")).status_code == 404

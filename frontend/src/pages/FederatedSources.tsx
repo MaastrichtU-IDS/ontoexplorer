@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type CatalogueOverview, type FederationPeerInput } from '../lib/api'
+import { api, type CatalogueOverview, type FederationPeerInput, type PeerHealth } from '../lib/api'
 import { useAuth } from '../hooks/useAuth'
 
 /**
@@ -19,6 +19,7 @@ const SLOW_MS = 250
 
 function health(c: CatalogueOverview): { dot: string; text: string } {
   if (!c.enabled) return { dot: 'var(--text-dim)', text: 'Disabled · not probed' }
+  if (c.status === 'pending') return { dot: 'var(--text-dim)', text: 'Checking…' }
   const took = c.took_ms ? ` · ${c.took_ms.toLocaleString()} ms` : ''
   const seen = c.checked_at ? ` · checked ${ago(c.checked_at)}` : ''
   switch (c.status) {
@@ -380,12 +381,43 @@ export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) 
     }
   }
 
+  // The overview renders instantly with uncached peers as "pending"; fetch each
+  // pending peer's health independently (parallel), so a slow peer (e.g. AgroPortal)
+  // fills in its own card without blocking the rest. `inFlight` dedupes.
+  const [health, setHealth] = useState<Record<string, PeerHealth>>({})
+  const inFlight = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    for (const c of data?.catalogues ?? []) {
+      if (c.kind === 'federated' && c.status === 'pending' && !inFlight.current.has(c.id)) {
+        inFlight.current.add(c.id)
+        api.federation.peerHealth(c.id)
+          .then(hd => setHealth(prev => ({ ...prev, [c.id]: hd })))
+          .catch(() => setHealth(prev => ({ ...prev, [c.id]: { id: c.id, status: 'error', took_ms: 0, total: null, checked_at: null } })))
+      }
+    }
+  }, [data])
+
   if (browsing) return <BrowsePeer peer={browsing} onBack={() => setBrowsing(null)} />
-  if (isLoading) return <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Probing catalogues…</p>
+  if (isLoading) return <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Loading sources…</p>
   if (isError || !data) return <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Could not load the catalogues overview.</p>
 
+  const applyHealth = (c: CatalogueOverview): CatalogueOverview => {
+    if (c.status !== 'pending') return c
+    const hd = health[c.id]
+    return hd ? { ...c, status: hd.status, total: hd.total, took_ms: hd.took_ms, checked_at: hd.checked_at } : c
+  }
   const local = data.catalogues.filter(c => c.kind === 'local')
-  const peers = data.catalogues.filter(c => c.kind === 'federated')
+  const peers = data.catalogues.filter(c => c.kind === 'federated').map(applyHealth)
+
+  // Aggregate is computed from the (health-merged) cards so it updates as each peer
+  // resolves, instead of being frozen at the cache-only overview response.
+  const localTotal = local[0]?.total ?? 0
+  const enabledPeers = peers.filter(c => c.enabled)
+  const respondingCount = enabledPeers.filter(c => c.status === 'ok' || c.status === 'empty').length
+  const reachableTotal = localTotal + enabledPeers.reduce(
+    (s, c) => s + ((c.status === 'ok' || c.status === 'empty') && c.total ? c.total : 0), 0)
+  const peersTotal = enabledPeers.length
+  const anyPending = enabledPeers.some(c => c.status === 'pending')
 
   const stat = (num: string, lbl: string) => (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -394,7 +426,7 @@ export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) 
     </div>
   )
 
-  const allResponding = data.peers_total > 0 && data.peers_responding === data.peers_total
+  const allResponding = peersTotal > 0 && respondingCount === peersTotal
 
   return (
     <div>
@@ -405,12 +437,12 @@ export default function FederatedSources({ onBrowse }: { onBrowse: (id: string) 
         borderRadius: 'var(--radius)', marginBottom: 22,
       }}>
         {stat(data.catalogues.length.toLocaleString(), 'Catalogues')}
-        {stat(data.peers_total.toLocaleString(), 'Federated peers')}
-        {stat(data.reachable_total.toLocaleString(), 'Ontologies reachable')}
-        {data.peers_total > 0 && (
+        {stat(peersTotal.toLocaleString(), 'Federated peers')}
+        {stat(`${reachableTotal.toLocaleString()}${anyPending ? '+' : ''}`, 'Ontologies reachable')}
+        {peersTotal > 0 && (
           <div style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 8, height: 8, borderRadius: '50%', background: allResponding ? OK : WARN }} />
-            {data.peers_responding} of {data.peers_total} peers responding
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: anyPending ? 'var(--text-dim)' : allResponding ? OK : WARN }} />
+            {anyPending ? `checking ${peersTotal - respondingCount} of ${peersTotal}…` : `${respondingCount} of ${peersTotal} peers responding`}
           </div>
         )}
       </div>
