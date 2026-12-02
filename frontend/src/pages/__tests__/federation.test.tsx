@@ -1,8 +1,7 @@
-import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Home from '../Home'
-import FederatedResults from '../../components/FederatedResults'
 import { api, type FederatedBlock } from '../../lib/api'
 import { safeHttp } from '../../lib/safeUrl'
 
@@ -53,63 +52,7 @@ describe('api.ontologies.list federated opt', () => {
   })
 })
 
-describe('FederatedResults', () => {
-  test('renders a badged outbound link per remote row plus the responded line', () => {
-    render(<FederatedResults federated={BLOCK} />)
-    expect(screen.getByRole('heading', { name: /Also found in other catalogues/i })).toBeInTheDocument()
-    const link = screen.getByRole('link', { name: /Crop Ontology/i })
-    expect(link).toHaveAttribute('href', 'http://agroportal.example/ontologies/CROP')
-    expect(link).toHaveAttribute('target', '_blank')
-    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'))
-    expect(link).toHaveAttribute('rel', expect.stringContaining('noreferrer'))
-    expect(within(link).getByText('AgroPortal')).toBeInTheDocument()
-    expect(within(link).getByText('CROP')).toBeInTheDocument()
-    expect(screen.getByText(/2 of 3 catalogues responded/i)).toBeInTheDocument()
-  })
-
-  const withUrl = (u: string | null): FederatedBlock => ({
-    catalogues: BLOCK.catalogues,
-    results: [{ ...BLOCK.results[0], source_landing_url: u }],
-  })
-
-  test('does not render a link for a javascript: landing URL (div fallback)', () => {
-    const { container } = render(<FederatedResults federated={withUrl('javascript:alert(1)')} />)
-    expect(screen.queryByRole('link')).toBeNull()
-    expect(container.innerHTML).not.toContain('javascript:')
-    expect(screen.getByText('Crop Ontology')).toBeInTheDocument()
-  })
-
-  test('does not render a link for a data: landing URL', () => {
-    render(<FederatedResults federated={withUrl('data:text/html,<script>1</script>')} />)
-    expect(screen.queryByRole('link')).toBeNull()
-  })
-
-  test('renders the non-link fallback when source_landing_url is null', () => {
-    render(<FederatedResults federated={withUrl(null)} />)
-    expect(screen.queryByRole('link')).toBeNull()
-    expect(screen.getByText('Crop Ontology')).toBeInTheDocument()
-    expect(screen.getByText('AgroPortal')).toBeInTheDocument()
-  })
-
-  test('outbound link announces that it opens in a new tab', () => {
-    render(<FederatedResults federated={BLOCK} />)
-    expect(screen.getByRole('link', { name: /opens in new tab/i })).toBeInTheDocument()
-  })
-
-  test('tolerates a block missing catalogues/results and duplicate IRIs', () => {
-    const dup = { ...BLOCK.results[0] }
-    render(<FederatedResults federated={{ results: [dup, dup] } as unknown as FederatedBlock} />)
-    expect(screen.getAllByRole('link')).toHaveLength(2)
-    render(<FederatedResults federated={{} as unknown as FederatedBlock} />)
-  })
-
-  test('renders nothing when federated block is absent', () => {
-    const { container } = render(<FederatedResults federated={undefined} />)
-    expect(container).toBeEmptyDOMElement()
-  })
-})
-
-describe('Home federation toggle', () => {
+describe('Home unified ontology search', () => {
   function renderHome() {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     return render(
@@ -119,42 +62,71 @@ describe('Home federation toggle', () => {
     )
   }
 
-  test('toggle off does not send federated; on sends it and shows the section', async () => {
-    const spy = vi.spyOn(api.ontologies, 'list').mockResolvedValue({
-      ontologies: [], offset: 0, limit: 50, total: 0, federated: BLOCK,
-    } as never)
-    renderHome()
-    const search = screen.getByPlaceholderText(/Search ontologies by name/i)
-    fireEvent.change(search, { target: { value: 'crop' } })
-    await waitFor(() => expect(spy).toHaveBeenCalled())
-    expect(spy.mock.calls.every(c => !(c[9] as { federated?: boolean } | undefined)?.federated)).toBe(true)
+  const LOCAL = { id: 'o1', iri: 'http://example.org/local', shortname: 'LOCALONTO', label: 'Local Crop Thing' }
 
-    fireEvent.click(screen.getByLabelText(/Include federated catalogues/i))
+  beforeEach(() => {
+    // FederationStats self-hides when there are no peers — keep it out of these tests.
+    vi.spyOn(api.federation, 'catalogues').mockResolvedValue({
+      catalogues: [], peers_total: 0, peers_responding: 0, reachable_total: 0, federation_enabled: false,
+    } as never)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  test('searches local + federated with no opt-in, tagging each row with its source', async () => {
+    const spy = vi.spyOn(api.ontologies, 'list').mockImplementation(((...args: unknown[]) => {
+      const opts = args[9] as { federated?: boolean } | undefined
+      return Promise.resolve(opts?.federated
+        ? { ontologies: [LOCAL], offset: 0, limit: 50, total: 1, federated: BLOCK }
+        : { ontologies: [LOCAL], offset: 0, limit: 50, total: 1 })
+    }) as never)
+    renderHome()
+    // No opt-in checkbox any more — it is unified.
+    expect(screen.queryByLabelText(/Include federated catalogues/i)).toBeNull()
+    fireEvent.change(screen.getByPlaceholderText(/Search all catalogues/i), { target: { value: 'crop' } })
+
+    // Local (navigable) and federated (outbound) rows share one list.
+    expect(await screen.findByText('Local Crop Thing')).toBeInTheDocument()
+    const fed = await screen.findByRole('link', { name: /Crop Ontology/i })
+    expect(fed).toHaveAttribute('target', '_blank')
+    expect(fed).toHaveAttribute('href', 'http://agroportal.example/ontologies/CROP')
+    // Each row indicates its source via a badge.
+    expect(screen.getByTitle(/From ontology: OntoExplorer/i)).toBeInTheDocument()
+    expect(screen.getByTitle(/From ontology: AgroPortal/i)).toBeInTheDocument()
+    // The federated fan-out fired without any toggle.
     await waitFor(() =>
       expect(spy.mock.calls.some(c => (c[9] as { federated?: boolean } | undefined)?.federated === true)).toBe(true)
     )
-    expect(await screen.findByText(/Also found in other catalogues/i)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Crop Ontology/i })).toHaveAttribute('target', '_blank')
-    spy.mockRestore()
+    expect(screen.getByText(/2 of 3 federated catalogues responded/i)).toBeInTheDocument()
   })
 
   test('local results render while the federated request is still pending', async () => {
-    const LOCAL = {
-      id: 'o1', iri: 'http://example.org/local', shortname: 'LOCALONTO', label: 'Local Crop Thing',
-    }
-    const spy = vi.spyOn(api.ontologies, 'list').mockImplementation(((...args: unknown[]) => {
+    vi.spyOn(api.ontologies, 'list').mockImplementation(((...args: unknown[]) => {
       const opts = args[9] as { federated?: boolean } | undefined
       if (opts?.federated) return new Promise(() => {})  // a peer that never answers
       return Promise.resolve({ ontologies: [LOCAL], offset: 0, limit: 50, total: 1 })
     }) as never)
     renderHome()
-    fireEvent.click(screen.getByLabelText(/Include federated catalogues/i))
-    fireEvent.change(screen.getByPlaceholderText(/Search ontologies by name/i), { target: { value: 'crop' } })
+    fireEvent.change(screen.getByPlaceholderText(/Search all catalogues/i), { target: { value: 'crop' } })
     expect(await screen.findByText('Local Crop Thing')).toBeInTheDocument()
     expect(screen.getByText(/Searching other catalogues/i)).toBeInTheDocument()
-    expect(spy.mock.calls.some(c => (c[9] as { federated?: boolean } | undefined)?.federated === true)).toBe(true)
-    expect(spy.mock.calls.some(c => !(c[9] as { federated?: boolean } | undefined)?.federated)).toBe(true)
-    spy.mockRestore()
+  })
+
+  test('a federated result with an unsafe landing URL is not a link', async () => {
+    const unsafe: FederatedBlock = {
+      catalogues: BLOCK.catalogues,
+      results: [{ ...BLOCK.results[0], source_landing_url: 'javascript:alert(1)', iri: 'javascript:alert(2)' }],
+    }
+    vi.spyOn(api.ontologies, 'list').mockImplementation(((...args: unknown[]) => {
+      const opts = args[9] as { federated?: boolean } | undefined
+      return Promise.resolve(opts?.federated
+        ? { ontologies: [], offset: 0, limit: 50, total: 0, federated: unsafe }
+        : { ontologies: [], offset: 0, limit: 50, total: 0 })
+    }) as never)
+    const { container } = renderHome()
+    fireEvent.change(screen.getByPlaceholderText(/Search all catalogues/i), { target: { value: 'crop' } })
+    expect(await screen.findByText('Crop Ontology')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Crop Ontology/i })).toBeNull()
+    expect(container.innerHTML).not.toContain('javascript:')
   })
 })
 
