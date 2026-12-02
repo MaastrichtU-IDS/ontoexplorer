@@ -1,6 +1,6 @@
 import { useState, useMemo, memo, useRef, useEffect, lazy, Suspense } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useInfiniteQuery } from '@tanstack/react-query'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { useOntologiesInfinite } from '../hooks/useOntologiesInfinite'
 import { useRepositoryLanguages } from '../hooks/useRepositoryLanguages'
@@ -31,6 +31,11 @@ const TAB_LABELS: Record<Tab, string> = {
   fair:        'FAIR',
   federation:  'Federation',
 }
+
+// Page size for browsing a federated catalogue into the list. Kept in lock-step
+// with the backend warm task's BROWSE_WARM_PAGE_SIZE (modules/federation/
+// catalogues.py) so the pre-warmed page-1 is a cache hit on first render.
+const BROWSE_PAGE_SIZE = 50
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -476,15 +481,54 @@ export default function Ontologies() {
   ]
   const showAll = repos.has('all')
   const showLocal = showAll || repos.has('local')
-  const fedRows = fedResults.filter(r => showAll || repos.has(r.source.id))
+  // Federated catalogues currently selected (excludes 'all'/'local').
+  const selectedFedIds = orderedCats.map(c => c.id).filter(id => repos.has(id))
+  // Browse mode: no (search) query AND at least one federated catalogue selected
+  // (but not the "All" chip, which with no query stays the local-only browse). Then
+  // we page each selected peer's *whole* catalogue into the list via the cached
+  // browse endpoint — the "select AgroPortal to see its entries" path. With a query
+  // typed, the cross-source search fan-out (fedPrefixRows) takes over instead.
+  const browseMode = !fedEnabled && !showAll && selectedFedIds.length > 0
+  const browse = useInfiniteQuery({
+    queryKey: ['federation-browse', selectedFedIds.join(','), BROWSE_PAGE_SIZE],
+    enabled: browseMode,
+    initialPageParam: 1,
+    queryFn: async ({ pageParam }) => {
+      const page = pageParam as number
+      const per = await Promise.all(
+        selectedFedIds.map(id => api.federation.browsePeer(id, { page, pageSize: BROWSE_PAGE_SIZE })),
+      )
+      return { page, per }
+    },
+    getNextPageParam: (last) =>
+      last.per.some(b => b.total != null && last.page * BROWSE_PAGE_SIZE < (b.total ?? 0))
+        ? last.page + 1
+        : undefined,
+    staleTime: 60_000,
+  })
+  const browsePages = browseMode ? (browse.data?.pages ?? []) : []
+  // Interleave by page, keeping each peer's own order within a page.
+  const browseRows: FederatedResult[] = browsePages.flatMap(pg => pg.per.flatMap(b => b.results))
+  const browseStatuses = browsePages.at(-1)?.per ?? []   // latest per-peer outcome
+  const browseTotal = browseStatuses.reduce((n, b) => n + (b.total ?? b.results.length), 0)
+  // Local rows only join a browse once the federated catalogue is fully paged, so the
+  // remote entries the user asked for aren't buried under the 1,900-row local list.
+  const browseExhausted = browseMode && !browse.hasNextPage && !browse.isFetchingNextPage
+  const showLocalRows = browseMode ? (showLocal && browseExhausted) : showLocal
+
+  // The federated rows shown as the list prefix: browsed entries in browse mode,
+  // else the cross-source search matches, filtered to the selected catalogues.
+  const fedPrefixRows: FederatedResult[] = browseMode
+    ? browseRows
+    : fedResults.filter(r => showAll || repos.has(r.source.id))
   // Show per-row source chips only when more than one source is in view.
-  const showSourceChips = showAll || fedRows.length > 0
+  const showSourceChips = showAll || fedPrefixRows.length > 0
   const repoFilterActive = !(repos.size === 1 && repos.has('local'))  // non-default
-  // Combined render list: federated matches first (the cross-catalogue hits for this
-  // query), then the local catalogue page. The Repository filter narrows either side.
+  // Combined render list: federated rows first (browsed catalogue, or cross-catalogue
+  // search hits), then the local catalogue page. The Repository filter narrows both.
   const items: ListItem[] = [
-    ...fedRows.map((r): ListItem => ({ kind: 'fed', r })),
-    ...(showLocal ? ontologies.map((o): ListItem => ({ kind: 'local', o })) : []),
+    ...fedPrefixRows.map((r): ListItem => ({ kind: 'fed', r })),
+    ...(showLocalRows ? ontologies.map((o): ListItem => ({ kind: 'local', o })) : []),
   ]
   const { data: licenseFacetData } = useQuery({
     queryKey: ['license-facets'],
@@ -542,7 +586,7 @@ export default function Ontologies() {
     count: items.length,
     estimateSize: () => 96,
     overscan: 8,
-    getItemKey: (i) => { const it = items[i]; return it.kind === 'fed' ? `fed:${it.r.iri}` : it.o.id },
+    getItemKey: (i) => { const it = items[i]; return it.kind === 'fed' ? `fed:${it.r.source.id}:${it.r.iri}` : it.o.id },
     scrollMargin: listRef.current?.offsetTop ?? 0,
   })
 
@@ -550,12 +594,37 @@ export default function Ontologies() {
   // within a few rows of the end of what's loaded.
   const virtualItems = rowVirtualizer.getVirtualItems()
   const lastVisibleIndex = virtualItems.length ? virtualItems[virtualItems.length - 1].index : 0
+  const browseFetchNext = browse.fetchNextPage
+  const browseHasNext = browse.hasNextPage
+  const browseFetching = browse.isFetchingNextPage
   useEffect(() => {
-    // Only page the local list — federated rows are a fixed prefix that never pages.
+    if (browseMode) {
+      // Page the browsed catalogue(s) as you near the end of the loaded browse rows.
+      if (lastVisibleIndex >= browseRows.length - 8 && browseHasNext && !browseFetching) {
+        browseFetchNext()
+        return
+      }
+      // Once the remote catalogue is exhausted, the local list (if selected) follows.
+      if (showLocalRows && lastVisibleIndex >= items.length - 8 && hasNextPage && !isFetchingNextPage) {
+        fetchNextPage()
+      }
+      return
+    }
+    // Search/browse-off: federated rows are a fixed prefix; only the local list pages.
     if (showLocal && lastVisibleIndex >= items.length - 8 && hasNextPage && !isFetchingNextPage) {
       fetchNextPage()
     }
-  }, [showLocal, lastVisibleIndex, items.length, hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [browseMode, browseRows.length, browseHasNext, browseFetching, browseFetchNext,
+      showLocalRows, showLocal, lastVisibleIndex, items.length, hasNextPage, isFetchingNextPage, fetchNextPage])
+
+  // Browse-mode display: names of the catalogues being browsed, and any that were
+  // unreachable (so an empty result reads as "couldn't reach it", not "no entries").
+  const browseLabels = browseStatuses.map(b => b.peer.label)
+  const browseUnreachable = browseStatuses
+    .filter(b => b.status === 'timeout' || b.status === 'error' || b.status === 'unauthorized')
+    .map(b => b.peer.label)
+  const listLoading = browseMode ? browse.isLoading : isLoading
+  const listFetchingMore = browseMode ? (browse.isFetchingNextPage || (showLocalRows && isFetchingNextPage)) : isFetchingNextPage
 
   return (
     <div style={{ maxWidth: 1100, margin: '0 auto', padding: isMobile ? '0.75rem 0.75rem' : '2rem 1.5rem' }}>
@@ -878,18 +947,34 @@ export default function Ontologies() {
         })}
       </div>
 
-      {isLoading && items.length === 0 ? (
-        <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>Loading…</p>
+      {listLoading && items.length === 0 ? (
+        <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>
+          {browseMode ? `Loading ${browseLabels.join(', ') || 'catalogue'}…` : 'Loading…'}
+        </p>
       ) : items.length === 0 ? (
         <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)' }}>
-          {(query || group || profile || reuses || repoFilterActive) ? 'No ontologies match your filter.' : 'No ontologies loaded yet.'}
+          {browseMode
+            ? (browseUnreachable.length > 0
+                ? `Couldn't reach ${browseUnreachable.join(', ')} right now.`
+                : `No entries in ${browseLabels.join(', ') || 'this catalogue'}.`)
+            : (query || group || profile || reuses || repoFilterActive) ? 'No ontologies match your filter.' : 'No ontologies loaded yet.'}
         </p>
       ) : (
         <>
           <p style={{ color: 'var(--text-dim)', fontSize: 11, margin: '0 0 0.5rem' }}>
-            {showLocal && `${(total ?? ontologies.length)} ontolog${(total ?? ontologies.length) === 1 ? 'y' : 'ies'}`}
-            {fedRows.length > 0 && `${showLocal ? ' · ' : ''}${fedRows.length} from other catalogue${fedRows.length === 1 ? '' : 's'}`}
-            {showLocal && (query || group || profile || reuses || langs.size > 0 || repoFilterActive) && ' matching filter'}
+            {browseMode ? (
+              <>
+                {`${browseRows.length}${browseTotal > browseRows.length ? ` of ${browseTotal.toLocaleString()}` : ''} from ${browseLabels.join(', ')}`}
+                {showLocalRows && ` · ${(total ?? ontologies.length).toLocaleString()} local`}
+                {browseUnreachable.length > 0 && ` · ${browseUnreachable.join(', ')} unreachable`}
+              </>
+            ) : (
+              <>
+                {showLocal && `${(total ?? ontologies.length)} ontolog${(total ?? ontologies.length) === 1 ? 'y' : 'ies'}`}
+                {fedPrefixRows.length > 0 && `${showLocal ? ' · ' : ''}${fedPrefixRows.length} from other catalogue${fedPrefixRows.length === 1 ? '' : 's'}`}
+                {showLocal && (query || group || profile || reuses || langs.size > 0 || repoFilterActive) && ' matching filter'}
+              </>
+            )}
           </p>
           <div ref={listRef} style={{ position: 'relative', height: rowVirtualizer.getTotalSize(), width: '100%' }}>
             {virtualItems.map(vi => {
@@ -911,7 +996,7 @@ export default function Ontologies() {
               )
             })}
           </div>
-          {isFetchingNextPage && (
+          {listFetchingMore && (
             <p style={{ color: 'var(--text-dim)', fontSize: 'var(--font-size-sm)', textAlign: 'center', padding: '0.75rem' }}>
               Loading more…
             </p>

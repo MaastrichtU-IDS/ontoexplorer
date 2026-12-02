@@ -142,6 +142,13 @@ celery_app.conf.update(
             "task": "ontoexplorer.rollup_usage",
             "schedule": 900.0,
         },
+        # Keep each federated peer's browse page-1 + health cache warm (within the
+        # 900s overview TTL) so selecting a remote catalogue in /ontologies — e.g.
+        # AgroPortal's ~5s cold fetch — renders instantly. No-op if federation off.
+        "warm-federation-browse-10min": {
+            "task": "ontoexplorer.warm_federation_browse",
+            "schedule": 600.0,
+        },
         # Self-heal embeddings orphaned by worker restarts: re-dispatch embedding
         # for `ready` versions that still have no term_embeddings. Capped per run so
         # a large gap drains gradually; a normal small gap clears in one interval.
@@ -249,6 +256,44 @@ def refresh_public_stats() -> dict:
             return await refresh_public_stats_cache(db)
 
     return asyncio.run(_run())
+
+
+@celery_app.task(name="ontoexplorer.warm_federation_browse")
+def warm_federation_browse() -> dict:
+    """Pre-warm each enabled federated peer's browse page-1 + health cache.
+
+    Selecting a federated catalogue (e.g. AgroPortal) in the /ontologies list browses
+    its MOD-API collection; AgroPortal's cold fetch is ~5s. Warming page 1 (and the
+    health probe the overview reads) into Redis within its TTL keeps the first click
+    instant for everyone. No-op when federation is disabled or there are no peers;
+    never fails on a peer (each is warmed independently)."""
+    from ontoexplorer.database import make_celery_db_session
+    from ontoexplorer.modules.federation.catalogues import warm_peer_browse
+    from ontoexplorer.modules.federation.registry import effective_peers, get_managed_peers
+
+    if not get_settings().federation_enabled:
+        return {"status": "disabled"}
+
+    async def _run() -> dict:
+        async with make_celery_db_session()() as db:
+            peers = effective_peers(await get_managed_peers(db))
+        warmed: dict[str, str] = {}
+        for p in peers:
+            try:
+                r = await warm_peer_browse(p)
+                warmed[p.id] = r["browse_status"]
+            except Exception as exc:  # a peer must never break the sweep
+                log.warning("warm_federation_browse_peer_failed", peer=p.id, error=str(exc))
+                warmed[p.id] = "error"
+        return warmed
+
+    try:
+        warmed = asyncio.run(_run())
+        log.info("warm_federation_browse_done", peers=len(warmed))
+        return {"status": "done", "peers": warmed}
+    except Exception as exc:
+        log.error("warm_federation_browse_failed", error=str(exc))
+        return {"status": "error", "error": str(exc)}
 
 
 @celery_app.task(name="ontoexplorer.rollup_usage")

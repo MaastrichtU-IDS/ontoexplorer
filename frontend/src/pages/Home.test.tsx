@@ -69,7 +69,7 @@ test('renders mode toggle buttons', () => {
 
 test('defaults to the Ontologies tab', () => {
   renderHome()
-  expect(screen.getByPlaceholderText(/Search ontologies by name/i)).toBeInTheDocument()
+  expect(screen.getByPlaceholderText(/Search all catalogues/i)).toBeInTheDocument()
 })
 
 test('switching to Query tab shows the structured-query search bar', () => {
@@ -103,7 +103,7 @@ test('ontology search leads with the human title, slug as a secondary chip', asy
     offset: 0, limit: 50, total: 1,
   } as never)
   renderHome()
-  fireEvent.change(screen.getByPlaceholderText(/Search ontologies by name/i), {
+  fireEvent.change(screen.getByPlaceholderText(/Search all catalogues/i), {
     target: { value: 'gene' },
   })
   // The readable title is the primary (linked) text…

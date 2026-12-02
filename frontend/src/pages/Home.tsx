@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useGlobalSearch } from '../hooks/useSearch'
 import { useDebounced } from '../hooks/useDebounced'
-import { SearchResult, Ontology, api } from '../lib/api'
+import { SearchResult, Ontology, FederatedResult, api } from '../lib/api'
 import SourceBadge from '../components/SourceBadge'
-import FederatedResults from '../components/FederatedResults'
+import { safeHttp } from '../lib/safeUrl'
 import { MOSQuery } from '../components/MOSQuery'
 import { ResultList, TypeBadge } from '../components/ResultList'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -117,6 +117,103 @@ function StatCard({ label, value, subtitle, to }: { label: string; value: number
 
 // ── Search tab ────────────────────────────────────────────────────────────────
 
+// Label for this instance's own rows in the unified search list.
+const LOCAL_SOURCE = 'OntoExplorer'
+
+// One local (navigable) ontology row in the unified search list, tagged with its
+// source so every result shows which catalogue it came from.
+function LocalResultRow({ o }: { o: Ontology }) {
+  // The list response carries the human-readable name in `label` (an rdfs:label /
+  // dcterms:title); `title` is null on this path. Lead with that name, keep the
+  // shortname slug as a secondary chip, and fall back to slug (then IRI).
+  const name = o.label?.trim() || o.title?.trim() || null
+  const slug = o.shortname ?? null
+  return (
+    <li>
+      <Link
+        to={`/ontologies/${encodeURIComponent(o.shortname ?? o.id)}`}
+        style={{
+          display: 'flex', alignItems: 'baseline', gap: 8, padding: '8px 12px',
+          borderRadius: 'var(--radius)', textDecoration: 'none', color: 'var(--text)',
+          border: '1px solid transparent',
+        }}
+        onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-secondary)'; e.currentTarget.style.borderColor = 'var(--border)' }}
+        onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'transparent' }}
+      >
+        {name ? (
+          <>
+            <span style={{
+              fontWeight: 600, flexShrink: 1, minWidth: 0,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}>{name}</span>
+            {slug && (
+              <span style={{
+                color: 'var(--text-muted)', fontSize: 12, flexShrink: 0,
+                fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+              }}>{slug}</span>
+            )}
+          </>
+        ) : (
+          <span style={{ fontWeight: 600 }}>{slug ?? o.iri}</span>
+        )}
+        <SourceBadge source={LOCAL_SOURCE} style={{ marginLeft: 'auto' }} />
+        {o.class_count != null && (
+          <span style={{ color: 'var(--text-dim)', fontSize: 12, whiteSpace: 'nowrap' }}>
+            {o.class_count.toLocaleString()} classes
+          </span>
+        )}
+      </Link>
+    </li>
+  )
+}
+
+// One federated (remote) ontology row in the unified list. Links OUT to the remote
+// catalogue's landing page in a new tab; an unsafe (non-http) landing URL renders
+// as plain, non-clickable text. Tagged with the source peer's label.
+function FederatedResultRow({ r }: { r: FederatedResult }) {
+  const href = safeHttp(r.source_landing_url) ?? safeHttp(r.iri)
+  const name = r.title?.trim() || r.acronym || r.iri
+  const inner = (
+    <>
+      <span style={{
+        fontWeight: 600, flexShrink: 1, minWidth: 0,
+        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+      }}>{name}</span>
+      {r.acronym && (
+        <span style={{
+          color: 'var(--text-muted)', fontSize: 12, flexShrink: 0,
+          fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+        }}>{r.acronym}</span>
+      )}
+      <SourceBadge source={r.source.label} style={{ marginLeft: 'auto' }} />
+      {href && <span aria-hidden="true" style={{ color: 'var(--text-dim)', fontSize: 12, flexShrink: 0 }}>↗</span>}
+    </>
+  )
+  const style: React.CSSProperties = {
+    display: 'flex', alignItems: 'baseline', gap: 8, padding: '8px 12px',
+    borderRadius: 'var(--radius)', textDecoration: 'none', color: 'var(--text)',
+    border: '1px solid transparent',
+  }
+  return (
+    <li>
+      {href ? (
+        <a
+          href={href} target="_blank" rel="noopener noreferrer" style={style}
+          aria-label={`${name} (${r.source.label}) — opens in new tab`}
+          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-secondary)'; e.currentTarget.style.borderColor = 'var(--border)' }}
+          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'transparent' }}
+        >
+          {inner}
+        </a>
+      ) : (
+        <div style={style}>{inner}</div>
+      )}
+    </li>
+  )
+}
+
+type UnifiedItem = { kind: 'local'; o: Ontology } | { kind: 'fed'; r: FederatedResult }
+
 function OntologySearch() {
   const [query, setQuery] = useState('')
   // Live search over the ontology catalogue, debounced like the entity search.
@@ -124,7 +221,7 @@ function OntologySearch() {
   // catalogue. Reuses the same `/ontologies?q=` endpoint the catalogue uses.
   const debouncedQuery = useDebounced(query.trim(), 250)
   const activeQuery = debouncedQuery.length >= 2 ? debouncedQuery : ''
-  const [federated, setFederated] = useState(false)
+  // Local catalogue search — fast, renders first.
   const { data, isFetching } = useQuery({
     queryKey: ['home-ontology-search', activeQuery],
     queryFn: () =>
@@ -132,8 +229,10 @@ function OntologySearch() {
     enabled: activeQuery.length >= 2,
     staleTime: 30_000,
   })
-  // Federated matches come from a separate request so local results never wait on
-  // a slow remote catalogue (the fan-out can take up to its overall budget).
+  // Every source, unified: the federated fan-out runs on every search (no opt-in),
+  // as a SEPARATE request so the local results never wait on a slow remote catalogue
+  // (the fan-out can take up to its overall budget). Its rows merge into the same
+  // list below, each tagged with its source.
   const { data: fedData, isFetching: fedFetching } = useQuery({
     queryKey: ['home-ontology-search-federated', activeQuery],
     queryFn: () =>
@@ -141,11 +240,25 @@ function OntologySearch() {
         0, 50, activeQuery, undefined, undefined, undefined, false, undefined, 'list',
         { federated: true },
       ),
-    enabled: federated && activeQuery.length >= 2,
+    enabled: activeQuery.length >= 2,
     staleTime: 30_000,
   })
   const results: Ontology[] = data?.ontologies ?? []
   const total = data?.total ?? results.length
+  const fedBlock = fedData?.federated
+  const fedResults = fedBlock?.results ?? []
+  const fedCatalogues = fedBlock?.catalogues ?? []
+  const fedResponded = fedCatalogues.filter(c => c.status !== 'timeout' && c.status !== 'error').length
+  const fedFailed = fedCatalogues.filter(c => c.status === 'timeout' || c.status === 'error')
+
+  // Unified list: local (navigable) rows first, then federated (outbound) rows.
+  // Remote rows are already deduped server-side against the same local page.
+  const items: UnifiedItem[] = [
+    ...results.map((o): UnifiedItem => ({ kind: 'local', o })),
+    ...fedResults.map((r): UnifiedItem => ({ kind: 'fed', r })),
+  ]
+  const searching = isFetching && results.length === 0
+  const nothing = !searching && !fedFetching && items.length === 0
 
   return (
     <>
@@ -153,7 +266,7 @@ function OntologySearch() {
         <input
           value={query}
           onChange={e => setQuery(e.target.value)}
-          placeholder="Search ontologies by name, IRI, or description…"
+          placeholder="Search all catalogues by name, IRI, or description…"
           autoFocus
           style={{
             flex: 1, padding: '10px 14px', fontSize: 15,
@@ -178,18 +291,6 @@ function OntologySearch() {
         )}
       </div>
 
-      <label style={{
-        display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: '0.75rem',
-        fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer',
-      }}>
-        <input
-          type="checkbox"
-          checked={federated}
-          onChange={e => setFederated(e.target.checked)}
-        />
-        Include federated catalogues
-      </label>
-
       {!activeQuery && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>Try:</span>
@@ -208,71 +309,31 @@ function OntologySearch() {
 
       {activeQuery && (
         <div style={{ marginTop: '0.75rem' }}>
-          {isFetching && results.length === 0 && (
+          {searching && (
             <p style={{ color: 'var(--text-dim)', fontSize: 13 }}>Searching…</p>
           )}
-          {!isFetching && results.length === 0 && (
-            <p style={{ color: 'var(--text-dim)', fontSize: 13 }}>No ontologies match “{activeQuery}”.</p>
+          {nothing && (
+            <p style={{ color: 'var(--text-dim)', fontSize: 13 }}>No ontologies match “{activeQuery}” in any catalogue.</p>
           )}
-          {results.length > 0 && (
+          {items.length > 0 && (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-              {results.map(o => (
-                <li key={o.id}>
-                  <Link
-                    to={`/ontologies/${encodeURIComponent(o.shortname ?? o.id)}`}
-                    style={{
-                      display: 'flex', alignItems: 'baseline', gap: 8, padding: '8px 12px',
-                      borderRadius: 'var(--radius)', textDecoration: 'none', color: 'var(--text)',
-                      border: '1px solid transparent',
-                    }}
-                    onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-secondary)'; e.currentTarget.style.borderColor = 'var(--border)' }}
-                    onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'transparent' }}
-                  >
-                    {(() => {
-                      // The list response carries the human-readable name in `label`
-                      // (an rdfs:label / dcterms:title); `title` is null on this path.
-                      // Lead with that name, matching the catalogue page, and keep the
-                      // shortname slug as a secondary chip. Fall back to the slug (then
-                      // the IRI) as the primary when there is no label at all.
-                      const name = o.label?.trim() || o.title?.trim() || null
-                      const slug = o.shortname ?? null
-                      return name ? (
-                        <>
-                          <span style={{
-                            fontWeight: 600, flexShrink: 1, minWidth: 0,
-                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                          }}>{name}</span>
-                          {slug && (
-                            <span style={{
-                              color: 'var(--text-muted)', fontSize: 12, flexShrink: 0,
-                              fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-                            }}>{slug}</span>
-                          )}
-                        </>
-                      ) : (
-                        <span style={{ fontWeight: 600 }}>{slug ?? o.iri}</span>
-                      )
-                    })()}
-                    {o.class_count != null && (
-                      <span style={{ marginLeft: 'auto', color: 'var(--text-dim)', fontSize: 12, whiteSpace: 'nowrap' }}>
-                        {o.class_count.toLocaleString()} classes
-                      </span>
-                    )}
-                  </Link>
-                </li>
-              ))}
+              {items.map(it => it.kind === 'local'
+                ? <LocalResultRow key={`l:${it.o.id}`} o={it.o} />
+                : <FederatedResultRow key={`f:${it.r.source.id}:${it.r.iri}`} r={it.r} />)}
             </ul>
           )}
-          {total > results.length && (
-            <p style={{ color: 'var(--text-dim)', fontSize: 12, marginTop: 8 }}>
-              Showing {results.length} of {total.toLocaleString()} — refine your search or{' '}
-              <Link to="/ontologies" style={{ color: 'var(--accent)' }}>browse the catalogue</Link>.
-            </p>
-          )}
-          {federated && fedFetching && !fedData?.federated && (
-            <p style={{ color: 'var(--text-dim)', fontSize: 12, marginTop: '1.25rem' }}>Searching other catalogues…</p>
-          )}
-          {federated && <FederatedResults federated={fedData?.federated} />}
+          <p style={{ color: 'var(--text-dim)', fontSize: 12, marginTop: 8 }} aria-live="polite">
+            {total > results.length && (
+              <>Showing {results.length} of {total.toLocaleString()} local — refine, or{' '}
+              <Link to="/ontologies" style={{ color: 'var(--accent)' }}>browse the catalogue</Link>. </>
+            )}
+            {fedFetching && !fedBlock && <>Searching other catalogues… </>}
+            {fedBlock && fedCatalogues.length > 0 && (
+              <>{fedResults.length > 0 ? `${fedResults.length} from other catalogues · ` : ''}
+              {fedResponded} of {fedCatalogues.length} federated catalogues responded
+              {fedFailed.length > 0 && ` (${fedFailed.map(c => `${c.label}: ${c.status}`).join(', ')})`}.</>
+            )}
+          </p>
         </div>
       )}
     </>
@@ -442,6 +503,46 @@ function KeywordSearch({ typeFilters, onTypeFiltersChange }: {
   )
 }
 
+// ── Federation statistics strip ────────────────────────────────────────────────
+// A compact banner summarising the whole federation (this instance + its peers):
+// catalogue count, peer count, and total ontologies reachable across all of them.
+// Self-hides when federation is off or no peers are configured. Reads the same
+// cache-only overview the Federation tab uses (kept warm by the beat task), so the
+// reachable total is accurate without probing peers from the home page.
+function FederationStats() {
+  const { data } = useQuery({
+    queryKey: ['federation-catalogues'],
+    queryFn: () => api.federation.catalogues(),
+    staleTime: 60_000,
+  })
+  if (!data || !data.federation_enabled || data.peers_total === 0) return null
+  const anyPending = data.catalogues.some(c => c.kind === 'federated' && c.enabled && c.status === 'pending')
+  const stat = (num: string, label: string) => (
+    <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 5 }}>
+      <strong style={{ color: 'var(--text)', fontSize: 15, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{num}</strong>
+      <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>{label}</span>
+    </span>
+  )
+  return (
+    <Link
+      to="/ontologies?tab=federation"
+      style={{
+        display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap',
+        padding: '10px 16px', marginBottom: '2rem', textDecoration: 'none',
+        background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
+      }}
+      onMouseEnter={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--accent)' }}
+      onMouseLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)' }}
+    >
+      <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: 0.3, color: 'var(--accent)', textTransform: 'uppercase' }}>🌐 Federation</span>
+      {stat(data.catalogues.length.toLocaleString(), data.catalogues.length === 1 ? 'catalogue' : 'catalogues')}
+      {stat(data.peers_total.toLocaleString(), data.peers_total === 1 ? 'federated peer' : 'federated peers')}
+      {stat(`${data.reachable_total.toLocaleString()}${anyPending ? '+' : ''}`, 'ontologies reachable')}
+      <span style={{ marginLeft: 'auto', color: 'var(--text-dim)', fontSize: 12 }}>Explore sources →</span>
+    </Link>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function Home() {
@@ -499,6 +600,8 @@ export default function Home() {
           )}
         </div>
       )}
+
+      <FederationStats />
 
       {/* Mode toggle */}
       <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
