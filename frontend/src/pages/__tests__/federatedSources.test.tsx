@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import FederatedSources from '../FederatedSources'
 import { api, type CataloguesOverview } from '../../lib/api'
@@ -100,27 +100,66 @@ test('non-admin sees no admin controls', async () => {
   await screen.findByText('Industry Ontology Library')
   expect(screen.queryByText('+ Add peer')).not.toBeInTheDocument()
   expect(screen.queryByText('Disable')).not.toBeInTheDocument()
+  expect(screen.queryByText('Remove')).not.toBeInTheDocument()
 })
 
-test('admin sees Add peer + per-DB-peer Disable/Remove', async () => {
+// The db peer's footer is the one containing "Remove" (config peers have no Remove).
+const dbFooter = () => screen.getByText('Remove').closest('div') as HTMLElement
+
+test('admin sees Add peer; DB peer gets Edit/Disable/Remove, config peers get Disable only', async () => {
   h.user = { is_admin: true }
   vi.spyOn(api.federation, 'catalogues').mockResolvedValue(withDbPeer())
   renderTab()
   await screen.findByText('Industry Ontology Library')
   expect(screen.getByText('+ Add peer')).toBeInTheDocument()
-  // DB peer gets management controls; config peers (GitHub/AgroPortal) do not
-  expect(screen.getByText('Disable')).toBeInTheDocument()
-  expect(screen.getByText('Remove')).toBeInTheDocument()
+  // db peer: Edit + Disable + Remove
+  const f = dbFooter()
+  expect(within(f).getByText('Edit')).toBeInTheDocument()
+  expect(within(f).getByText('Disable')).toBeInTheDocument()
+  // config peers also expose Disable now (no Remove) → more than one Disable overall
+  expect(screen.getAllByText('Disable').length).toBeGreaterThan(1)
+  expect(screen.getAllByText('Remove')).toHaveLength(1)
 })
 
-test('admin Disable calls updatePeer(enabled:false)', async () => {
+test('admin DB-peer Disable calls updatePeer(enabled:false)', async () => {
   h.user = { is_admin: true }
   vi.spyOn(api.federation, 'catalogues').mockResolvedValue(withDbPeer())
   const upd = vi.spyOn(api.federation, 'updatePeer').mockResolvedValue({} as never)
   renderTab()
   await screen.findByText('Industry Ontology Library')
-  fireEvent.click(screen.getByText('Disable'))
+  fireEvent.click(within(dbFooter()).getByText('Disable'))
   expect(upd).toHaveBeenCalledWith('iof', { enabled: false })
+})
+
+test('admin can disable a config peer (override)', async () => {
+  h.user = { is_admin: true }
+  // just local + one config peer, so there's a single Disable button to target
+  const o = overview({ catalogues: [overview().catalogues[0], overview().catalogues[1]], peers_total: 1, peers_responding: 1 })
+  vi.spyOn(api.federation, 'catalogues').mockResolvedValue(o)
+  const upd = vi.spyOn(api.federation, 'updatePeer').mockResolvedValue({} as never)
+  renderTab()
+  await screen.findByText('OntoExplorer GitHub Catalogue')
+  expect(screen.getByText('Config peer:')).toBeInTheDocument()
+  fireEvent.click(screen.getByText('Disable'))
+  expect(upd).toHaveBeenCalledWith('github-catalogue', { enabled: false })
+})
+
+test('admin Edit loads the peer and saves via updatePeer', async () => {
+  h.user = { is_admin: true }
+  vi.spyOn(api.federation, 'catalogues').mockResolvedValue(withDbPeer())
+  vi.spyOn(api.federation, 'listPeers').mockResolvedValue({ peers: [{
+    peer_id: 'iof', label: 'Industry Ontology Library', base_url: 'https://iof.example.org',
+    mod_path: '/mod', adapter: 'mod', ui_url: null, timeout_ms: 8000, enabled: true,
+    auth_kind: null, auth_secret_ref: null, auth_name: null, managed_by: 'db', created_by: null, created_at: null,
+  }] })
+  const upd = vi.spyOn(api.federation, 'updatePeer').mockResolvedValue({} as never)
+  renderTab()
+  await screen.findByText('Industry Ontology Library')
+  fireEvent.click(within(dbFooter()).getByText('Edit'))
+  await screen.findByText('Edit federated peer')
+  fireEvent.change(screen.getByDisplayValue('Industry Ontology Library'), { target: { value: 'IOF v2' } })
+  fireEvent.click(screen.getByText('Save changes'))
+  expect(upd).toHaveBeenCalledWith('iof', expect.objectContaining({ label: 'IOF v2' }))
 })
 
 test('admin Add peer form submits createPeer', async () => {

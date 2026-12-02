@@ -11,6 +11,18 @@ from ontoexplorer.modules.federation.config import Peer
 pytestmark = pytest.mark.anyio
 
 
+@pytest.fixture(autouse=True)
+async def _clean(db_session):
+    # Session-scoped engine persists rows across tests; start each test clean.
+    from sqlalchemy import delete
+
+    from ontoexplorer.models.db import FederationPeer, FederationPeerOverride
+    await db_session.execute(delete(FederationPeer))
+    await db_session.execute(delete(FederationPeerOverride))
+    await db_session.commit()
+    yield
+
+
 def _cfg(pid: str) -> Peer:
     return Peer(id=pid, label=pid.upper(), base_url=f"https://{pid}.example.org")
 
@@ -58,3 +70,17 @@ async def test_row_to_peer_builds_auth_from_secret_ref():
 async def test_row_to_peer_no_auth_when_ref_missing():
     r = FederationPeer(peer_id="a", label="A", base_url="https://a.example.org")
     assert registry.row_to_peer(r).auth is None
+
+
+async def test_config_peer_override_disables(db_session, monkeypatch):
+    from ontoexplorer.models.db import FederationPeerOverride
+    monkeypatch.setattr(registry, "get_federation_peers", lambda: [_cfg("agro"), _cfg("gh")])
+    db_session.add(FederationPeerOverride(peer_id="agro", disabled=True))
+    await db_session.commit()
+
+    managed = await registry.get_managed_peers(db_session)
+    by = {m.peer.id: m for m in managed}
+    assert by["agro"].enabled is False and by["agro"].managed_by == "config"
+    assert by["gh"].enabled is True
+    # the disabled config peer is excluded from the fan-out set
+    assert [p.id for p in registry.effective_peers(managed)] == ["gh"]
