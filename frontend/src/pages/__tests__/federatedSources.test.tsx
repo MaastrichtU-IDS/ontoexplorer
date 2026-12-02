@@ -66,26 +66,13 @@ test('renders local + federated cards with counts and health', async () => {
   expect(screen.getByText('🔑 authenticated')).toBeInTheDocument()
 })
 
-test('federated "Browse →" opens the in-app peer panel', async () => {
+test('federated "Browse →" navigates to the List tab with that catalogue selected', async () => {
   vi.spyOn(api.federation, 'catalogues').mockResolvedValue(overview())
-  const browse = vi.spyOn(api.federation, 'browsePeer').mockResolvedValue({
-    peer: { id: 'github-catalogue', label: 'OntoExplorer GitHub Catalogue' },
-    results: [{
-      iri: 'http://x/onto/FOO', acronym: 'FOO', title: 'Foo Ontology', description: 'desc',
-      publisher: null, license: null, homepage: null,
-      source_landing_url: 'http://gh.example.org/ontologies/FOO',
-      source: { id: 'github-catalogue', label: 'OntoExplorer GitHub Catalogue' }, remote: true,
-    }],
-    total: 131, status: 'ok', page: 1, page_size: 25,
-  })
-  renderTab()
+  const onBrowse = renderTab()
   await screen.findByText('OntoExplorer GitHub Catalogue')
   fireEvent.click(screen.getAllByText('Browse →')[0]) // GitHub is the first federated card
-  // the panel loads the peer's catalogue in-app
-  await screen.findByText('Foo Ontology')
-  expect(browse).toHaveBeenCalledWith('github-catalogue', expect.objectContaining({ page: 1 }))
-  expect(screen.getByText('← All sources')).toBeInTheDocument()
-  expect(screen.getByText('131 ontologies')).toBeInTheDocument()
+  // Browse → asks the parent to show the List tab filtered to this peer (browse mode).
+  expect(onBrowse).toHaveBeenCalledWith('github-catalogue')
 })
 
 test('"Browse all" on the local card browses local', async () => {
