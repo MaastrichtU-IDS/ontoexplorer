@@ -31,6 +31,22 @@ ASSERTED_KINDS = (CLASS_KIND, PROPERTY_KIND)
 
 _OWL_THING = "http://www.w3.org/2002/07/owl#Thing"
 
+# Local names of the implicit top properties. Matched by suffix, not exact IRI,
+# because some ontologies assert them under a malformed owl namespace (e.g. the
+# www-less http://w3.org/2002/07/owl#topObjectProperty) — still never displayed.
+_TOP_PROPERTY_SUFFIXES = ("#topObjectProperty", "#topDataProperty")
+
+
+def _is_synthetic_top_parent(parent: str) -> bool:
+    """A parent the navigation tree never renders: owl:Thing for classes, and
+    owl:top{Object,Data}Property (any namespace spelling) for properties.
+
+    Keeping such an edge marks a top-level entity as a child and strands it below
+    a node with no root to reach it — e.g. SULO's isIn, asserted as a
+    subPropertyOf owl:topObjectProperty, vanished from the property navigation.
+    """
+    return parent == _OWL_THING or parent.endswith(_TOP_PROPERTY_SUFFIXES)
+
 # entity_index.type values that make up the "property" tree.
 _PROPERTY_TYPES = ("object_property", "data_property", "annotation_property")
 
@@ -51,16 +67,17 @@ SELECT ?child ?parent WHERE {{
 def extract_edges(store, graph: str) -> list[tuple[str, str, str]]:
     """Read both hierarchies out of the store as (child, parent, kind) rows.
 
-    owl:Thing parents are dropped: the tree does not display owl:Thing, so
-    keeping those edges would mark every top-level class as having a parent and
-    leave the tree with no roots at all.
+    Synthetic top parents are dropped (owl:Thing for classes, owl:topObjectProperty
+    and owl:topDataProperty for properties): the tree never displays these nodes,
+    so keeping the edges would mark every top-level entity as having a parent and
+    strand it below a node with no roots to reach it.
     """
     edges: list[tuple[str, str, str]] = []
     for predicate, kind in (("rdfs:subClassOf", CLASS_KIND),
                             ("rdfs:subPropertyOf", PROPERTY_KIND)):
         for row in store.query(_EDGE_QUERY.format(graph=graph, predicate=predicate)):
             parent = row["parent"].value
-            if parent == _OWL_THING:
+            if _is_synthetic_top_parent(parent):
                 continue
             edges.append((row["child"].value, parent, kind))
     return edges

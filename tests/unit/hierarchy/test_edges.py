@@ -32,6 +32,10 @@ from ontoexplorer.modules.hierarchy.edges import (
 )
 
 OWL_THING = "http://www.w3.org/2002/07/owl#Thing"
+OWL_TOP_OBJECT_PROPERTY = "http://www.w3.org/2002/07/owl#topObjectProperty"
+OWL_TOP_DATA_PROPERTY = "http://www.w3.org/2002/07/owl#topDataProperty"
+# Malformed owl namespace (missing www) seen in a couple of real ontologies.
+OWL_TOP_OBJECT_PROPERTY_NOWWW = "http://w3.org/2002/07/owl#topObjectProperty"
 
 
 class Cell:
@@ -99,6 +103,30 @@ def test_extract_drops_owl_thing_parents():
     top-level class look like a child."""
     store = FakeStore(sub_class=[("http://x/A", OWL_THING)], sub_prop=[])
     assert extract_edges(store, "urn:g") == []
+
+
+def test_extract_drops_owl_top_property_parents():
+    """owl:top{Object,Data}Property are the implicit tops of the property tree
+    and are never displayed. An asserted subPropertyOf edge to one (e.g. SULO's
+    `isIn rdfs:subPropertyOf owl:topObjectProperty`) must be dropped, or the
+    property is stranded below a node with no root to reach it and vanishes from
+    the object-property navigation panel."""
+    store = FakeStore(sub_class=[], sub_prop=[
+        ("https://w3id.org/sulo/isIn", OWL_TOP_OBJECT_PROPERTY),
+        ("http://x/measure", OWL_TOP_DATA_PROPERTY),
+        ("http://x/p2", OWL_TOP_OBJECT_PROPERTY_NOWWW),  # malformed namespace
+    ])
+    assert extract_edges(store, "urn:g") == []
+
+
+def test_extract_keeps_real_property_parents_alongside_a_top_edge():
+    """Only the synthetic top edge is dropped; a real subPropertyOf survives."""
+    store = FakeStore(sub_class=[], sub_prop=[
+        ("http://x/isDirectPartOf", "http://x/isPartOf"),       # real, kept
+        ("http://x/isPartOf", OWL_TOP_OBJECT_PROPERTY),          # synthetic, dropped
+    ])
+    edges = extract_edges(store, "urn:g")
+    assert edges == [("http://x/isDirectPartOf", "http://x/isPartOf", PROPERTY_KIND)]
 
 
 # ── population ────────────────────────────────────────────────────────────────
@@ -226,6 +254,25 @@ async def test_property_roots_use_the_property_hierarchy(db_session):
 
     roots = await fetch_roots(db_session, v, "object_property", hide_obsolete=True, limit=50, offset=0)
     assert [r["label"] for r in roots] == ["Parent"]
+
+
+@pytest.mark.anyio
+async def test_property_with_only_a_top_parent_is_a_root(db_session):
+    """End to end: a property asserted only as subPropertyOf owl:topObjectProperty
+    is a top-level property. extract_edges drops the synthetic edge, so is_root
+    stays true and the property is served as a root (regression for SULO's isIn,
+    which was absent from the object-property navigation panel)."""
+    v = "v-top-root"
+    store = FakeStore(sub_class=[], sub_prop=[
+        ("https://w3id.org/sulo/isIn", OWL_TOP_OBJECT_PROPERTY),
+    ])
+    edges = extract_edges(store, "urn:g")  # synthetic top edge dropped -> []
+    await _seed_version(db_session, v, [
+        {"iri": "https://w3id.org/sulo/isIn", "label": "is in", "type": "object_property"},
+    ], edges)
+    roots = await fetch_roots(db_session, v, "object_property",
+                              hide_obsolete=True, limit=50, offset=0)
+    assert [r["label"] for r in roots] == ["is in"]
 
 
 @pytest.mark.anyio

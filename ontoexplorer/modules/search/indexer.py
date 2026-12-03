@@ -923,7 +923,9 @@ def _build_tree_cache(
         SELECT DISTINCT ?child WHERE {{
             GRAPH <{named_graph}> {{
                 ?child rdfs:subPropertyOf ?parent .
-                FILTER(isIRI(?child) && isIRI(?parent))
+                FILTER(isIRI(?child) && isIRI(?parent)
+                       && !STRENDS(str(?parent), "#topObjectProperty")
+                       && !STRENDS(str(?parent), "#topDataProperty"))
                 {{ ?child a owl:ObjectProperty }} UNION
                 {{ ?child a owl:DatatypeProperty }} UNION
                 {{ ?child a owl:AnnotationProperty }} UNION
