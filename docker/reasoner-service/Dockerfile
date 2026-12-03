@@ -44,7 +44,7 @@ RUN pip install --no-cache-dir \
     "requests>=2.31" \
     "py-horned-owl==2.0.*" \
     "pyoxigraph>=0.4" \
-    "rustdl==0.4.38"
+    "rustdl==0.4.44"
 
 # Konclude: bundle the prebuilt binary from the official image (linux/amd64).
 # It links only libstdc++.so.6 at runtime (TBB is statically linked).
