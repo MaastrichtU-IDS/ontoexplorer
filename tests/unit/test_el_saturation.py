@@ -87,3 +87,44 @@ def test_parse_error_is_not_timeout_failure():
         "Classification failed: unsupported restriction",
     ):
         assert tasks._is_timeout_failure(Exception(msg)) is False
+
+
+# ── _rustdl_fallback: route a failed rustdl run to EL (timeout) or km (crash) ──
+#
+# A timeout recovers in rustdl EL saturation (shares the parser); a genuine crash —
+# usually rustdl's horned-owl RDF/XML reader, the dominant failure mode — recovers
+# with km, whose independent RDF/XML reader is faithful. Non-rustdl reasoners and
+# fallback re-runs never retry.
+
+from ontoexplorer.clients.reasoning import ReasoningFailed
+
+
+def test_fallback_service_timeout_goes_to_el():
+    exc = ReasoningFailed("Classification failed: classification timed out after 3300s")
+    assert tasks._rustdl_fallback(exc, reasoner="rustdl", saturation_only=False) == "el"
+
+
+def test_fallback_timeouterror_goes_to_el():
+    exc = TimeoutError("ELK classification for abc did not complete within 3600s")
+    assert tasks._rustdl_fallback(exc, reasoner="rustdl", saturation_only=False) == "el"
+
+
+def test_fallback_crash_goes_to_km():
+    exc = ReasoningFailed("Classification failed: classifier process exited 1 (crash/OOM/abort)")
+    assert tasks._rustdl_fallback(exc, reasoner="rustdl", saturation_only=False) == "km"
+
+
+def test_fallback_parse_error_goes_to_km():
+    exc = ReasoningFailed("Classification failed: invalid annotation found")
+    assert tasks._rustdl_fallback(exc, reasoner="rustdl", saturation_only=False) == "km"
+
+
+def test_fallback_non_rustdl_reasoner_raises():
+    exc = ReasoningFailed("Classification failed: classifier process exited 1")
+    assert tasks._rustdl_fallback(exc, reasoner="km", saturation_only=False) == "raise"
+
+
+def test_fallback_already_in_saturation_raises():
+    # A crash while already in EL saturation must not loop back into another retry.
+    exc = ReasoningFailed("Classification failed: classifier process exited 1")
+    assert tasks._rustdl_fallback(exc, reasoner="rustdl", saturation_only=True) == "raise"
