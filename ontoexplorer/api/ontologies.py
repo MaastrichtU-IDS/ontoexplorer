@@ -2332,7 +2332,9 @@ async def list_terms(
                 SELECT DISTINCT ?class WHERE {{
                     GRAPH <{g}> {{
                         ?class rdfs:subPropertyOf ?parent .
-                        FILTER(isIRI(?class) && isIRI(?parent))
+                        FILTER(isIRI(?class) && isIRI(?parent)
+                               && !STRENDS(str(?parent), "#topObjectProperty")
+                               && !STRENDS(str(?parent), "#topDataProperty"))
                         {child_type_filter}
                     }}
                 }}

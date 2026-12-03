@@ -231,7 +231,7 @@ async def test_browse_does_not_cache_failures(env, monkeypatch):
 
     calls = _patch_probe(monkeypatch, {"down": boom})
     out1 = await catalogues.browse_peer_artefacts(peer, 1, 50, None)
-    out2 = await catalogues.browse_peer_artefacts(peer, 1, 50, None)
+    await catalogues.browse_peer_artefacts(peer, 1, 50, None)  # second call: must re-fetch
     assert out1["status"] == "timeout" and out1["results"] == []
     assert calls == ["down", "down"]  # a failure is never pinned → re-fetched each time
 
