@@ -26,7 +26,11 @@ RUN git clone https://github.com/bio-ontology-research-group/kobayashi-marust.gi
 WORKDIR /src/engine
 RUN cargo build --release --bin km && cp target/release/km /km
 
-FROM python:3.12-slim
+# Pinned to -bookworm (not bare python:3.12-slim, which now tracks Debian trixie):
+# trixie dropped openjdk-17-jre-headless (only openjdk-21), and bookworm is the
+# release this image historically built on and that the prebuilt Konclude binary
+# runs against. Keeps the JRE for the ROBOT backend (below) at 17 on both arches.
+FROM python:3.12-slim-bookworm
 
 WORKDIR /app
 
