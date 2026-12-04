@@ -63,10 +63,28 @@ RUN chmod +x /usr/local/bin/km
 ARG KM_REV=v1.9.2
 ENV KM_VERSION=${KM_REV}
 
+# ROBOT (OWL API) lenient-parse fallback: a JRE + the pinned robot.jar. ROBOT is
+# invoked ONLY when the native Rust readers (rustdl/km via horned-owl) reject an
+# ontology on parse/validity grounds — it loads leniently (dropping unparseable
+# triples) and hands clean OWL back to rustdl/km. Pulls a reasoner artifact from
+# a GitHub release, pinned by version AND sha256 (cf. the Konclude digest pin).
+ARG ROBOT_VERSION=1.9.11
+ARG ROBOT_JAR_SHA256=53cd275c8e4c0dad1fc2c1c34174876795cd7d6b6926e1444adcbb0cb3c7ab26
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      openjdk-17-jre-headless curl ca-certificates \
+ && curl -fsSL --create-dirs -o /opt/robot/robot.jar \
+      "https://github.com/ontodev/robot/releases/download/v${ROBOT_VERSION}/robot.jar" \
+ && echo "${ROBOT_JAR_SHA256}  /opt/robot/robot.jar" | sha256sum -c - \
+ && apt-get purge -y curl && apt-get autoremove -y \
+ && rm -rf /var/lib/apt/lists/*
+ENV ROBOT_JAR=/opt/robot/robot.jar \
+    ROBOT_VERSION=${ROBOT_VERSION} \
+    ROBOT_XMX=4g
+
 COPY main.py classify_worker.py consistency_worker.py justify_worker.py classifier.py cache.py \
      registry.py disjoint_fix.py ontology_type_fix.py equiv_class_fix.py property_pun_fix.py \
      reserved_predicate_fix.py restriction_property_fix.py km_owx_fix.py \
-     rustdl_backend.py konclude_backend.py km_backend.py incremental_km.py ./
+     rustdl_backend.py konclude_backend.py km_backend.py robot_backend.py incremental_km.py ./
 
 EXPOSE 8001
 
