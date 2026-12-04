@@ -7,7 +7,7 @@ import registry
 
 def test_reasoners_registered():
     names = {r.name for r in registry.list_reasoners()}
-    assert {"rustdl", "konclude", "km"} <= names
+    assert {"rustdl", "konclude", "km", "robot"} <= names
 
 
 def test_capabilities_are_correct():

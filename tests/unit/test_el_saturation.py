@@ -128,3 +128,37 @@ def test_fallback_already_in_saturation_raises():
     # A crash while already in EL saturation must not loop back into another retry.
     exc = ReasoningFailed("Classification failed: classifier process exited 1")
     assert tasks._rustdl_fallback(exc, reasoner="rustdl", saturation_only=True) == "raise"
+
+
+# ── _km_fallback_next: after km ALSO fails, route to ROBOT (parse) or give up ──
+#
+# rustdl crashed on parse -> km retried and ALSO failed. If km failed on a
+# parse/validity error, the ontology is non-conformant for BOTH Rust readers;
+# ROBOT's OWL-API loads it leniently and hands clean OWL back to rustdl. If km
+# TIMED OUT, it's a scale problem no parser fixes -> give up.
+
+
+def test_km_fallback_parse_error_goes_to_robot():
+    exc = ReasoningFailed("km classify failed (exit 1): invalid annotation found")
+    assert tasks._km_fallback_next(exc) == "robot"
+
+
+def test_km_fallback_validity_error_goes_to_robot():
+    exc = ReasoningFailed("Classification failed: Unexpected property kind in restriction")
+    assert tasks._km_fallback_next(exc) == "robot"
+
+
+def test_km_fallback_crash_goes_to_robot():
+    exc = ReasoningFailed("Classification failed: classifier process exited 1 (crash/OOM/abort)")
+    assert tasks._km_fallback_next(exc) == "robot"
+
+
+def test_km_fallback_service_timeout_raises():
+    # A timeout is a scale problem; ROBOT recovers parses, not scale -> give up.
+    exc = ReasoningFailed("Classification failed: classification timed out after 3300s")
+    assert tasks._km_fallback_next(exc) == "raise"
+
+
+def test_km_fallback_timeouterror_raises():
+    exc = TimeoutError("ELK classification for abc did not complete within 3600s")
+    assert tasks._km_fallback_next(exc) == "raise"

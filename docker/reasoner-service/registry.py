@@ -65,9 +65,15 @@ def _build_registry() -> dict[str, Backend]:
     from rustdl_backend import RustdlBackend
     from konclude_backend import KoncludeBackend
     from km_backend import KmBackend
+    from robot_backend import RobotBackend
     reg["rustdl"] = RustdlBackend()
     reg["konclude"] = KoncludeBackend()
     reg["km"] = KmBackend()
+    # robot: OWL-API lenient-parse fallback. Not a reasoner itself — it repairs
+    # the parse (dropping unparseable triples) and delegates classification to
+    # rustdl/km on the cleaned ontology. Last-resort, selected by the app's
+    # fallback chain when both native readers reject on parse/validity grounds.
+    reg["robot"] = RobotBackend()
     return reg
 
 

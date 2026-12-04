@@ -1034,6 +1034,22 @@ def _rustdl_fallback(exc: Exception, *, reasoner: str, saturation_only: bool) ->
     return "el"
 
 
+def _km_fallback_next(exc: Exception) -> str:
+    """After the km fallback ALSO fails, decide the next step.
+
+    Returns:
+      ``'robot'`` — a parse/validity failure: the ontology is non-conformant for
+                    BOTH Rust readers (horned-owl). ROBOT's OWL-API loads it
+                    leniently (dropping unparseable triples) and hands clean OWL
+                    back to rustdl, which then classifies it DL-complete.
+      ``'raise'`` — a timeout: a scale problem no parser fixes. Give up and
+                    surface the original rustdl error.
+    """
+    if isinstance(exc, TimeoutError) or _is_timeout_failure(exc):
+        return "raise"
+    return "robot"
+
+
 def _named_classes_in_store(ontology_id: str, version_id: str) -> set[str]:
     """Every named class declared in a version's asserted graph.
 
@@ -1144,6 +1160,7 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
 
     el_fallback = False
     km_fallback = False
+    robot_fallback = False
     try:
         classification = await _classify(params)
     except (TimeoutError, reasoning_client.ReasoningFailed) as exc:
@@ -1159,14 +1176,28 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
             raise
         if plan == "km":
             # Genuine rustdl crash (usually RDF/XML parsing). Retry once with km,
-            # which parses independently and is sound DL. If km also fails, surface
-            # the original rustdl error rather than km's.
+            # which parses independently and is sound DL.
             log.warning("reasoning_km_fallback", version_id=version_id, error=str(exc)[:200])
             try:
                 classification = await _classify(params, reasoner="km")
-            except (TimeoutError, reasoning_client.ReasoningFailed):
-                raise exc
-            km_fallback = True
+                km_fallback = True
+            except (TimeoutError, reasoning_client.ReasoningFailed) as km_exc:
+                # km also failed. A TIMEOUT is a scale problem no parser fixes, so
+                # give up (surface the original rustdl error). But a parse/validity
+                # failure means the ontology is non-conformant for BOTH Rust readers
+                # (horned-owl) — ROBOT's OWL-API loads it leniently (dropping the
+                # unparseable triples) and hands clean OWL back to rustdl, which then
+                # classifies it DL-complete. Last resort; if ROBOT also fails, surface
+                # the ORIGINAL rustdl error, not km's or ROBOT's.
+                if _km_fallback_next(km_exc) == "raise":
+                    raise exc
+                log.warning("reasoning_robot_fallback", version_id=version_id,
+                            error=str(km_exc)[:200])
+                try:
+                    classification = await _classify(params, reasoner="robot")
+                except (TimeoutError, reasoning_client.ReasoningFailed):
+                    raise exc
+                robot_fallback = True
         else:  # plan == "el": a timeout -> EL saturation
             log.warning("reasoning_el_fallback", version_id=version_id, error=str(exc)[:200])
             params = {**params, "saturation_only": True}
@@ -1184,6 +1215,12 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
     if km_fallback and classification.get("complete") is False:
         raise reasoning_client.ReasoningFailed(
             f"km fallback did not complete for {version_id} (partial result)")
+    # ROBOT recovered the parse, but its inner reasoner (rustdl) can still return a
+    # partial closure on a large non-EL ontology (parse was only the first blocker,
+    # scale is the second). Don't persist a silently-partial hierarchy.
+    if robot_fallback and classification.get("complete") is False:
+        raise reasoning_client.ReasoningFailed(
+            f"robot fallback did not complete for {version_id} (partial result)")
 
     # Record the input repairs the reasoner applied to parse this version
     # (stripped ontology-node types, injected class declarations, …) as version
@@ -1198,6 +1235,11 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
         version.reason_repairs = {**version.reason_repairs, "el_saturation": 1}
     if km_fallback:
         version.reason_repairs = {**version.reason_repairs, "km_fallback": 1}
+    # ROBOT lenient-parse recovery: the backend already records robot_lenient_parse
+    # / robot_dropped_triples in `repairs`; mark the fallback at top level too, so
+    # curators see this hierarchy came from an OWL-API-repaired parse.
+    if robot_fallback:
+        version.reason_repairs = {**version.reason_repairs, "robot_fallback": 1}
 
     # Build inferred N-Triples from superclasses index
     inferred_nt_lines = []
