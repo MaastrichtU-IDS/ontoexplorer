@@ -1126,8 +1126,13 @@ export interface AdminOverview {
 }
 
 export type PipelineStage = 'ingested' | 'indexed' | 'profiled' | 'reasoned' | 'embedded'
+/** Why a not-done `reasoned` stage is blocked, when the cause is the strict OWL
+ *  reader: `category` mirrors owl_profile._error_category (property_kind,
+ *  equivalent_class_undeclared, rdf_syntax, …); `detail` names the offending
+ *  element when known. Present only on `reasoned`, only when `done` is false. */
+export interface ReasoningBlock { category: string; detail?: string }
 /** Per-stage status for one version (ontology-page repository metadata). */
-export type PipelineStatus = Record<PipelineStage, { done: boolean; at: string | null }>
+export type PipelineStatus = Record<PipelineStage, { done: boolean; at: string | null; blocked?: ReasoningBlock }>
 export interface AdminCoverage {
   stages: PipelineStage[]
   counts: Record<PipelineStage, { done: number; missing: number }>

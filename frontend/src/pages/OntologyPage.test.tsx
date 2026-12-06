@@ -26,6 +26,14 @@ const { mockOntology, mockVersion, mockRecordView } = vi.hoisted(() => ({
     download_url: 'http://example.org/go/v1.owl',
     created_at: '2024-01-01T00:00:00Z',
     reasoner: 'rustdl',
+    pipeline: {
+      ingested: { done: true, at: '2024-01-01T00:00:00Z' },
+      indexed: { done: true, at: '2024-01-02T00:00:00Z' },
+      profiled: { done: false, at: null },
+      // Not reasoned, and the strict reader is why — surfaced from the profile category.
+      reasoned: { done: false, at: null, blocked: { category: 'property_kind', detail: 'foo ≡ bar' } },
+      embedded: { done: false, at: null },
+    },
   },
 }))
 
@@ -125,6 +133,16 @@ describe('OntologyPage document metadata honors the meta profile', () => {
     // dcterms:title is mapped (Title) → shown; rdfs:comment is unmapped → hidden.
     expect(await screen.findByText('Title')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText('Comment')).not.toBeInTheDocument())
+  })
+})
+
+describe('OntologyPage reasoning-blocked status', () => {
+  it('explains WHY a version is not reasoned when the strict reader blocks it', async () => {
+    wrap()
+    // Instead of a bare "not done", the reasoned row names the honest cause.
+    const el = await screen.findByText(/not computable:.*punned property/i)
+    expect(el).toBeInTheDocument()
+    expect(el).toHaveAttribute('title', 'foo ≡ bar')
   })
 })
 
