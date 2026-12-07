@@ -31,6 +31,7 @@ SELECT
   (SELECT p.created_at FROM ontology_profiles p WHERE p.version_id = v.id LIMIT 1) AS profiled_at,
   (EXISTS (SELECT 1 FROM jobs j WHERE j.version_id = v.id AND j.type = 'reason' AND j.status = 'done')) AS reasoned,
   (SELECT max(j.finished_at) FROM jobs j WHERE j.version_id = v.id AND j.type = 'reason' AND j.status = 'done') AS reasoned_at,
+  v.owl_profile AS owl_profile,
   (EXISTS (SELECT 1 FROM term_embeddings t WHERE t.version_id = v.id)) AS embedded,
   (SELECT max(j.finished_at) FROM jobs j WHERE j.version_id = v.id AND j.type = 'embedding' AND j.status = 'done') AS embedded_at
 FROM versions v
@@ -43,6 +44,47 @@ def _iso(dt) -> str | None:
     if dt is None:
         return None
     return dt.isoformat() if hasattr(dt, "isoformat") else str(dt)
+
+
+def _as_dict(v):
+    # owl_profile is JSON(B); a raw text() query returns a decoded dict on asyncpg
+    # but a JSON string on SQLite (and possibly for an untyped JSONB column), so
+    # coerce both. Anything unparseable is treated as "no profile".
+    if isinstance(v, dict):
+        return v
+    if isinstance(v, str):
+        import json
+        try:
+            return json.loads(v)
+        except ValueError:
+            return None
+    return None
+
+
+def reasoning_blocked(owl_profile, reasoned_done: bool) -> dict | None:
+    """Honest cause a version isn't reasoned, when it's the strict reader — or None.
+
+    The horned-owl reader that computes the OWL 2 profile is the SAME reader the
+    reasoner (rustdl/km) uses, so a version whose profile is uncomputable is almost
+    always blocked from reasoning for the same reason (property-kind punning,
+    undeclared entity in an equivalence axiom, malformed RDF, …). Surfacing the
+    already-computed `profiles_error_category` turns a bare "not reasoned" into a
+    truthful explanation. ALL categories are shown (not just the email-actionable
+    subset). Attached only when the version did NOT reason: one that classified
+    despite an uncomputable profile is not blocked and shows nothing."""
+    if reasoned_done:
+        return None
+    op = _as_dict(owl_profile)
+    if not op or not op.get("profiles_unavailable"):
+        return None
+    cat = op.get("profiles_error_category")
+    if not cat:
+        return None
+    out = {"category": cat}
+    detail = op.get("profiles_error_detail")
+    if detail:
+        out["detail"] = detail
+    return out
 
 
 async def reasoned_version_ids(db: AsyncSession, version_ids: list[str]) -> set[str]:
@@ -70,11 +112,16 @@ async def version_pipeline(db: AsyncSession, version_id: str) -> dict:
     row = (await db.execute(text(_VERSION_SQL), {"vid": version_id})).mappings().first()
     if row is None:
         return {}
+    reasoned_done = bool(row["reasoned"])
+    reasoned = {"done": reasoned_done, "at": _iso(row["reasoned_at"])}
+    blocked = reasoning_blocked(row["owl_profile"], reasoned_done)
+    if blocked:
+        reasoned["blocked"] = blocked
     return {
         "ingested": {"done": True, "at": _iso(row["ingested_at"])},
         "indexed": {"done": bool(row["indexed"]), "at": _iso(row["indexed_at"])},
         "profiled": {"done": bool(row["profiled"]), "at": _iso(row["profiled_at"])},
-        "reasoned": {"done": bool(row["reasoned"]), "at": _iso(row["reasoned_at"])},
+        "reasoned": reasoned,
         "embedded": {"done": bool(row["embedded"]), "at": _iso(row["embedded_at"])},
     }
 

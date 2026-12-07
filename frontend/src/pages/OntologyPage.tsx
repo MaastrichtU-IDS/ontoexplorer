@@ -615,7 +615,14 @@ function OntologyMeta({ iri, version, lang, ownerDisplayName, ownerOrcid, resolv
                   ? (s.at
                       ? new Date(s.at).toLocaleString()
                       : <span style={{ color: 'var(--text-dim)' }}>✓ done (time not recorded)</span>)
-                  : <span style={{ color: 'var(--text-dim)' }}>— not done</span>}
+                  : (s.blocked
+                      ? (
+                        <span style={{ color: 'var(--text-muted)' }}
+                              title={s.blocked.detail || undefined}>
+                          — not computable: {reasoningBlockLabel(s.blocked.category)}
+                        </span>
+                        )
+                      : <span style={{ color: 'var(--text-dim)' }}>— not done</span>)}
               </MetaRow>
             )
           })}
@@ -977,6 +984,19 @@ function repairLabel(kind: string, count: number): string {
   const pair = map[kind]
   if (pair) return count === 1 ? pair[0] : pair[1]
   return kind.replace(/_/g, ' ')
+}
+
+/** Plain-language reason the reasoner couldn't classify a version, from the strict
+ *  reader's profile-error category (the same horned-owl reader gates both). */
+function reasoningBlockLabel(category: string): string {
+  const map: Record<string, string> = {
+    property_kind: 'strict reader can’t type a punned property (object vs data/annotation)',
+    equivalent_class_undeclared: 'an equivalence axiom references an undeclared entity',
+    annotation_property_equivalent: 'annotation properties asserted equivalent',
+    rdf_syntax: 'malformed RDF the strict reader rejects',
+    invalid_annotation: 'an invalid annotation the strict reader rejects',
+  }
+  return map[category] ?? `strict reader rejected the file (${category.replace(/_/g, ' ')})`
 }
 
 // ── Main page ─────────────────────────────────────────────────────────────────

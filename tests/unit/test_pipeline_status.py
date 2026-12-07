@@ -47,6 +47,57 @@ async def test_version_pipeline_and_coverage(db_session):
     assert cov["counts"]["indexed"]["missing"] >= 2
 
 
+async def test_reasoned_stage_surfaces_profile_block(db_session):
+    """A version that isn't reasoned AND whose OWL profile is uncomputable surfaces
+    WHY on the reasoned stage: the strict reader that fails the profile is the same
+    horned-owl reader the reasoner uses, so the profile category is an honest cause.
+    Only attached when NOT reasoned; a version that reasoned anyway shows nothing."""
+    from ontoexplorer.models.db import Job, Ontology, OntologyVersion
+    from ontoexplorer.modules.pipeline.status import reasoning_blocked, version_pipeline
+
+    o = Ontology(iri="http://x/blocked.owl", shortname="blocked-x")
+    db_session.add(o)
+    await db_session.flush()
+    # (1) unreasoned + uncomputable profile → blocked reason surfaced.
+    v_blocked = OntologyVersion(
+        ontology_id=o.id, minio_key="b", sha256="blk-b", format="turtle", status="ready",
+        owl_profile={"profiles_unavailable": True, "profiles_error_category": "property_kind",
+                     "profiles_error_detail": "foo ≡ bar: cannot type property"})
+    # (2) reasoned despite an uncomputable profile → NO blocked reason.
+    v_ok = OntologyVersion(
+        ontology_id=o.id, minio_key="k", sha256="blk-k", format="turtle", status="ready",
+        owl_profile={"profiles_unavailable": True, "profiles_error_category": "property_kind"})
+    # (3) unreasoned but profile computable → NO blocked reason.
+    v_plain = OntologyVersion(
+        ontology_id=o.id, minio_key="p", sha256="blk-p", format="turtle", status="ready",
+        owl_profile={"language": {"tier": "owl"}})
+    db_session.add_all([v_blocked, v_ok, v_plain])
+    await db_session.flush()
+    db_session.add(Job(version_id=v_ok.id, type="reason", status="done"))
+    await db_session.flush()
+
+    pb = await version_pipeline(db_session, v_blocked.id)
+    assert pb["reasoned"]["done"] is False
+    assert pb["reasoned"]["blocked"] == {
+        "category": "property_kind", "detail": "foo ≡ bar: cannot type property"}
+
+    pk = await version_pipeline(db_session, v_ok.id)
+    assert pk["reasoned"]["done"] is True
+    assert "blocked" not in pk["reasoned"]
+
+    pp = await version_pipeline(db_session, v_plain.id)
+    assert pp["reasoned"]["done"] is False
+    assert "blocked" not in pp["reasoned"]
+
+    # Pure helper: reasoned-done short-circuits; no category → None; JSON string parses.
+    assert reasoning_blocked({"profiles_unavailable": True,
+                              "profiles_error_category": "x"}, True) is None
+    assert reasoning_blocked({"profiles_unavailable": True}, False) is None
+    assert reasoning_blocked(
+        '{"profiles_unavailable": true, "profiles_error_category": "rdf_syntax"}',
+        False) == {"category": "rdf_syntax"}
+
+
 async def test_reasoned_version_ids(db_session):
     """reasoned_version_ids returns exactly the versions with a done reason job —
     the durable 'classified for MOS' signal (inferred closure persisted in Oxigraph),
