@@ -12,37 +12,11 @@ sys.path.insert(0, os.path.dirname(__file__))
 import pytest
 import registry
 import robot_backend
-from robot_backend import _strip_imports, RobotBackend
+from robot_backend import RobotBackend
 
 
-IMPORTS_P = "<http://www.w3.org/2002/07/owl#imports>"
-
-
-def test_strip_imports_removes_only_import_markers():
-    nt = (
-        f"<http://ex/O> {IMPORTS_P} <http://ex/dep1> .\n"
-        f"<http://ex/O> {IMPORTS_P} <http://ex/dep2> .\n"
-        "<http://ex/A> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <http://ex/B> .\n"
-    )
-    out, removed = _strip_imports(nt)
-    assert removed == 2
-    assert IMPORTS_P not in out
-    assert "subClassOf" in out  # logical content preserved
-
-
-def test_strip_imports_keeps_imports_iri_in_object_position():
-    # The owl:imports IRI appearing as an OBJECT (not predicate) is not a marker
-    # and must be kept — e.g. an annotation whose value is that IRI.
-    line = (f"<http://ex/A> <http://ex/note> {IMPORTS_P} .\n")
-    out, removed = _strip_imports(line)
-    assert removed == 0
-    assert IMPORTS_P in out
-
-
-def test_strip_imports_empty():
-    out, removed = _strip_imports("")
-    assert removed == 0
-    assert out == "\n"
+# owl:imports stripping moved to imports_fix (shared with km_backend); its tests
+# live in test_imports_fix.py.
 
 
 def test_robot_registered_with_classify_capability():

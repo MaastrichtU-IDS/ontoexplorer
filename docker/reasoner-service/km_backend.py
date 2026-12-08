@@ -61,6 +61,14 @@ class KmBackend:
         OWL_NOTHING = "http://www.w3.org/2002/07/owl#Nothing"
         t0 = time.monotonic()
 
+        # Drop owl:imports marker triples. The stored graph already holds the
+        # import closure materialised at ingest, so the markers are inert — but km
+        # refuses to classify while any is present (exit 3, "unresolved
+        # owl:imports"). Stripping them is lossless and lets km reason over the
+        # same single graph every other backend uses. Shared with robot_backend.
+        from imports_fix import strip_imports
+        ntriples, removed_imports = strip_imports(ntriples)
+
         # NT -> RDF/XML -> OWL/XML -> functional syntax. Converting with
         # horned-owl rather than handing km RDF matches Konclude's proven path and
         # sidesteps km's stricter "RDF-to-OWL conversion must be complete or
@@ -98,6 +106,8 @@ class KmBackend:
         repairs: dict = {}
         if _injected:
             repairs["injected_km_declarations"] = len(_injected)
+        if removed_imports:
+            repairs["stripped_imports"] = removed_imports
 
         tmp = tempfile.mkdtemp()
         in_ofn = os.path.join(tmp, "in.ofn")
