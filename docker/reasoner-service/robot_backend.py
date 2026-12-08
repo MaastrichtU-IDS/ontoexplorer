@@ -33,29 +33,12 @@ import shutil
 from registry import ReasonerInfo
 from classifier import ClassificationResult
 
-_OWL_IMPORTS = "<http://www.w3.org/2002/07/owl#imports>"
 _ROBOT_JAR = os.getenv("ROBOT_JAR", "/opt/robot/robot.jar")
 _JAVA_BIN = shutil.which("java")
 
 
 def _robot_available() -> bool:
     return _JAVA_BIN is not None and os.path.isfile(_ROBOT_JAR)
-
-
-def _strip_imports(ntriples: str) -> tuple[str, int]:
-    """Drop owl:imports marker triples from N-Triples (line-based, one triple
-    per line, predicate is the middle term). Returns (filtered_nt, removed)."""
-    kept: list[str] = []
-    removed = 0
-    for line in ntriples.splitlines():
-        # predicate position: `<subject> <predicate> <object> .` — match the
-        # imports IRI only as the predicate (space-delimited), never as object.
-        parts = line.split(" ", 2)
-        if len(parts) >= 2 and parts[1] == _OWL_IMPORTS:
-            removed += 1
-            continue
-        kept.append(line)
-    return ("\n".join(kept) + "\n", removed)
 
 
 class RobotBackend:
@@ -99,7 +82,8 @@ class RobotBackend:
         timeout_s = int(_os.getenv("ROBOT_TIMEOUT_S", "600"))
         net_timeout_ms = _os.getenv("ROBOT_NET_TIMEOUT_MS", "5000")
 
-        clean_nt, removed_imports = _strip_imports(ntriples)
+        from imports_fix import strip_imports
+        clean_nt, removed_imports = strip_imports(ntriples)
 
         tmp = tempfile.mkdtemp()
         in_nt = _os.path.join(tmp, "in.nt")
