@@ -930,6 +930,4 @@ To roll back, set `IMAGE_TAG=` to the previous version and rerun `pull && up -d`
 
 The first release of a package requires that the GitHub repo's "Package settings" allow `GITHUB_TOKEN` to write to GHCR. This is on by default for new repos, but for existing repos: **Settings → Actions → General → Workflow permissions → Read and write permissions**.
 
-## License
 
-MIT
