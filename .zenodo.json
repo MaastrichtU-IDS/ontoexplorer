@@ -1,0 +1,40 @@
+{
+  "upload_type": "software",
+  "title": "OntoExplorer: A Self-Hostable Platform and Continuously Enriched Catalogue for FAIR Ontology Discovery and Reuse",
+  "language": "eng",
+  "license": "Apache-2.0",
+  "access_right": "open",
+  "keywords": [
+    "Semantic artefact catalogue",
+    "FAIR ontologies",
+    "Ontology reuse",
+    "Ontology versioning",
+    "Ontology embeddings",
+    "OWL 2 reasoning"
+  ],
+  "creators": [
+    {
+      "name": "Dumontier, Michel",
+      "orcid": "0000-0003-4727-9435",
+      "affiliation": "Institute of Data Science, Maastricht University"
+    },
+    {
+      "name": "Erol, Ensar",
+      "orcid": "0000-0002-5739-8860",
+      "affiliation": "Institute of Data Science, Maastricht University"
+    },
+    {
+      "name": "Celebi, Remzi",
+      "orcid": "0000-0001-7769-4272",
+      "affiliation": "Institute of Data Science, Maastricht University"
+    }
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/MaastrichtU-IDS/ontoexplorer",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ],
+  "description": "OntoExplorer is an open, self-hostable platform that turns a chosen set of third-party ontologies into a continuously enriched, FAIR catalogue without manual curation. Each ontology is passed through a uniform pipeline (ingestion, a publication gate, entity indexing, OWL 2 DL reasoning, OWL 2 profiling, vector embedding, resolvability checking, and version diffing) on registration and on every detected source change. The catalogue is accessible through a REST API, a read-only SPARQL endpoint, a web UI, and the FAIR-IMPACT MOD/SAC catalogue API for cross-catalogue federation with other semantic artefact repositories. Released under the Apache-2.0 licence with public source code, container images, and deployment manifests."
+}
