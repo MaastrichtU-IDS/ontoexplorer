@@ -177,9 +177,12 @@ def test_rustdl_falls_back_when_disjoint_builder_panics(monkeypatch):
 
     nt = _four_cheese_ntriples()
     # Must return a valid classification (via the rdf-xml fallback) rather than
-    # raising. The fallback drops the disjointness, so the subsumption is absent —
-    # the point of this test is that it did not crash.
+    # raising — the point of this test is that a builder panic degrades gracefully
+    # instead of crashing. With horned-owl 7.0 (rustdl 0.7.0) the plain RDF reader
+    # now reads owl:AllDisjointClasses natively, so the fallback path preserves the
+    # disjointness too and the subsumption is present (under horned-owl 4.0 the plain
+    # path dropped it and this subsumption was absent).
     result = RustdlBackend().classify_ntriples(nt, "test-fallback")
     assert result.class_count > 0
     supers = result.superclasses.get(P + "TraditionalFourCheesePizza", [])
-    assert P + "FourCheesePizza" not in supers
+    assert P + "FourCheesePizza" in supers
