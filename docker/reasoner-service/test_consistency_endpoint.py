@@ -8,7 +8,7 @@ import main
 # The endpoint runs the reasoner in an isolated subprocess (consistency_worker.py)
 # so a rustdl segfault/OOM can't kill the uvicorn worker. Tests below mock the
 # isolation seam (`main._consistency_isolated`) to exercise the endpoint's own
-# logic — OFN merge, Thing->inconsistent, bad-OFN 422 — and mock `subprocess.run`
+# logic — OFN merge, Thing->inconsistent, bad-OFN 422 — and mock `main._run_worker`
 # to exercise the subprocess result/crash handling inside `_consistency_isolated`.
 
 
@@ -69,7 +69,7 @@ def test_consistency_isolated_success_parses_stdout(monkeypatch):
     """A clean worker exit (rc 0) with a JSON stdout line yields the unsat set."""
     monkeypatch.setattr(main, "get_backend", lambda name: object())
     monkeypatch.setattr(
-        subprocess, "run",
+        main, "_run_worker",
         lambda *a, **k: _Proc(0, stdout='INFO some log noise\n{"unsatisfiable": ["http://x/C"]}\n'))
     c = TestClient(main.app)
     r = c.post("/consistency", json={"ntriples": "<a> <b> <c> .", "reasoner": "rustdl"})
@@ -83,7 +83,7 @@ def test_consistency_isolated_crash_returns_500(monkeypatch):
     NOT a uvicorn worker death / disconnected connection."""
     monkeypatch.setattr(main, "get_backend", lambda name: object())
     monkeypatch.setattr(
-        subprocess, "run",
+        main, "_run_worker",
         lambda *a, **k: _Proc(-11, stdout="", stderr="Segmentation fault"))
     c = TestClient(main.app, raise_server_exceptions=False)
     r = c.post("/consistency", json={"ntriples": "<a> <b> <c> .", "reasoner": "rustdl"})
@@ -95,7 +95,7 @@ def test_consistency_isolated_timeout_returns_504(monkeypatch):
     def _boom(*a, **k):
         raise subprocess.TimeoutExpired(cmd="consistency_worker", timeout=1)
     monkeypatch.setattr(main, "get_backend", lambda name: object())
-    monkeypatch.setattr(subprocess, "run", _boom)
+    monkeypatch.setattr(main, "_run_worker", _boom)
     c = TestClient(main.app, raise_server_exceptions=False)
     r = c.post("/consistency", json={"ntriples": "<a> <b> <c> .", "reasoner": "rustdl"})
     assert r.status_code == 504
