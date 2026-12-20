@@ -16,7 +16,6 @@ Sessions are in-memory and transient — a reasoning workbench, not durable stat
 """
 from __future__ import annotations
 
-import io
 import json
 import os
 import subprocess
@@ -40,19 +39,19 @@ def ontology_to_clauses(ntriples: str) -> tuple[list, dict]:
 
     iri_map is {km-internal-concept-name: IRI}; we also return its inverse use in
     the session so callers can query by IRI. Raises OutOfFragment for non-EL++.
-    """
-    import pyhornedowl
-    import pyoxigraph
 
-    store = pyoxigraph.Store()
-    store.bulk_load(io.BytesIO(ntriples.encode("utf-8")),
-                    format=pyoxigraph.RdfFormat.N_TRIPLES)
-    rdfxml = pyoxigraph.serialize(
-        (q.triple for q in store.quads_for_pattern(None, None, None, None)),
-        format=pyoxigraph.RdfFormat.RDF_XML,
-    ).decode("utf-8")
-    onto = pyhornedowl.open_ontology_from_string(rdfxml, serialization="rdf")
-    ofn = onto.save_to_string(serialization="ofn")
+    The functional syntax is prepared exactly as for `km classify`
+    (km_backend.prepare_ofn_for_km): imports markers, the ontology header and
+    annotations are dropped, built-in declarations removed and missing ones
+    added. Without it km refused ontologies over content with no logical
+    meaning, such as an `xsd:date` annotation literal, or the `owl:versionIRI`
+    header annotation that horned-owl produces when the `owl:versionIRI` triple
+    is read before the `owl:Ontology` type triple (phillord/horned-owl#382),
+    which made the same ontology fail or load depending on triple order.
+    """
+    from km_backend import prepare_ofn_for_km
+
+    ofn, _repairs, _store = prepare_ofn_for_km(ntriples)
     return _run_km_ofn(ofn)
 
 

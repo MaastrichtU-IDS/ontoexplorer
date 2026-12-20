@@ -40,6 +40,42 @@ from incremental_km import KmError, OutOfFragment, SessionStore  # noqa: E402
 _incremental_sessions = SessionStore()
 
 
+def _run_worker(args: list[str], timeout_s: float):
+    """Run a reasoning worker like ``subprocess.run(args, timeout=timeout_s,
+    capture_output=True, text=True)``, but in its own process group, and kill
+    the whole group when it times out.
+
+    ``subprocess.run`` kills only the worker on a timeout. A reasoner the worker
+    started (km, Konclude, ROBOT's JVM) was then reparented to PID 1 and kept
+    running with no deadline, because its own timeout lived in the killed
+    worker. A km run that did not end held a core this way after the 504
+    (ontoexplorer #513). Raises ``subprocess.TimeoutExpired`` as before.
+    """
+    import os
+    import signal
+    import subprocess
+
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+    except BaseException:
+        # Timeout, or the request thread is going away: take the group down.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            # Something left the group but still holds our pipes; the worker
+            # itself is dead, so stop waiting for EOF.
+            proc.kill()
+            proc.wait()
+        raise
+    return subprocess.CompletedProcess(args, proc.returncode, out, err)
+
+
 # ── Request / Response models ─────────────────────────────────────────────────
 
 class ClassifyRequest(BaseModel):
@@ -163,10 +199,9 @@ def _consistency_isolated(ntriples: str, reasoner: str) -> list[str]:
         worker = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "consistency_worker.py")
         try:
-            proc = subprocess.run(
+            proc = _run_worker(
                 [sys.executable, worker, tmp_path, reasoner, json.dumps({})],
-                timeout=timeout_s, capture_output=True, text=True,
-            )
+                timeout_s)
         except subprocess.TimeoutExpired:
             log.error("consistency_timeout reasoner=%s after=%ss", reasoner, timeout_s)
             raise HTTPException(504, f"consistency check timed out after {timeout_s}s")
@@ -265,11 +300,10 @@ def run_classify(req: ClassifyRequest):
 
             worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "classify_worker.py")
             try:
-                proc = subprocess.run(
+                proc = _run_worker(
                     [sys.executable, worker, tmp_path, version_id, reasoner,
                      json.dumps(params)],
-                    timeout=timeout_s, capture_output=True, text=True,
-                )
+                    timeout_s)
             except subprocess.TimeoutExpired:
                 log.error("classify_timeout version_id=%s reasoner=%s after=%ss",
                           version_id, reasoner, timeout_s)
@@ -464,10 +498,9 @@ def compute_justification_endpoint(version_id: str, req: JustificationRequest):
         query = json.dumps({"sub": req.sub, "sup": sup,
                             "max": req.max_justifications, "version_id": version_id})
         try:
-            proc = subprocess.run(
+            proc = _run_worker(
                 [sys.executable, worker, tmp_path, justifier_name, query],
-                timeout=timeout_s, capture_output=True, text=True,
-            )
+                timeout_s)
         except subprocess.TimeoutExpired:
             log.error("justification_timeout version_id=%s sub=%s after=%ss",
                       version_id, req.sub, timeout_s)

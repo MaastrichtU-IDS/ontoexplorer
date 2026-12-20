@@ -24,6 +24,70 @@ from classifier import ClassificationResult
 _KM_BIN = shutil.which("km")
 
 
+def prepare_ofn_for_km(ntriples: str):
+    """N-Triples -> ``(ofn, repairs, store)``: the OWL functional syntax km reads,
+    the repairs made on the way, and the loaded pyoxigraph store.
+
+    Used by ``km classify`` here and by the /incremental sessions
+    (incremental_km), so both see the same logical content.
+    """
+    import io
+    import pyoxigraph
+    import pyhornedowl
+
+    # Drop owl:imports marker triples. The stored graph already holds the
+    # import closure materialised at ingest, so the markers are inert — but km
+    # refuses to classify while any is present (exit 3, "unresolved
+    # owl:imports"). Stripping them is lossless and lets km reason over the
+    # same single graph every other backend uses. Shared with robot_backend.
+    from imports_fix import strip_imports
+    ntriples, removed_imports = strip_imports(ntriples)
+
+    # NT -> RDF/XML -> OWL/XML -> functional syntax. Converting with
+    # horned-owl rather than handing km RDF matches Konclude's proven path and
+    # sidesteps km's stricter "RDF-to-OWL conversion must be complete or
+    # decline" rule.
+    store = pyoxigraph.Store()
+    store.bulk_load(io.BytesIO(ntriples.encode("utf-8")),
+                    format=pyoxigraph.RdfFormat.N_TRIPLES)
+    rdfxml = pyoxigraph.serialize(
+        (q.triple for q in store.quads_for_pattern(None, None, None, None)),
+        format=pyoxigraph.RdfFormat.RDF_XML,
+    ).decode("utf-8")
+    onto = pyhornedowl.open_ontology_from_string(rdfxml, serialization="rdf")
+    owx = onto.save_to_string(serialization="owx")
+    # horned-owl's RDF reader drops owl:AllDisjointClasses; reinstate it in the
+    # OWL/XML fed to km so disjointness-dependent inferences survive.
+    import disjoint_fix
+    owx = disjoint_fix.owl_xml_with_disjointness(owx, store)
+    # Feed km only the logical content: drop the ontology/version IRI (km
+    # mangles IRIs that start with it) and all annotations (km >= v1.4.4
+    # rejects reserved annotation properties and non-OWL-2 literal types),
+    # drop declarations of built-in IRIs such as xsd:date (km >= v1.4.4
+    # rejects them), and declare used-but-undeclared entities (km >= v1.4.4
+    # requires it), and expand prefixed names so km reports full IRIs (km
+    # #8). All are lossless for classification. See km_owx_fix. Dropping the
+    # annotations also covers horned-owl reading owl:versionIRI as a header
+    # annotation when it precedes the owl:Ontology type triple
+    # (phillord/horned-owl#382).
+    import km_owx_fix
+    owx, _injected = km_owx_fix.prepare_owx_for_km(owx)
+    # Hand km functional syntax, not OWL/XML. With --route auto, km (v1.6.5
+    # and still v1.7.0) sends OWL/XML containing DL-safe rules to its slow
+    # ht_rules route, while the same content in functional syntax takes the
+    # ground-rule path: IAO took 1,320 s as OWL/XML and 0.3 s as functional
+    # syntax on v1.7.0 (km #7). With no prefixes left, horned-owl writes every
+    # IRI in full.
+    ofn = pyhornedowl.open_ontology_from_string(
+        owx, serialization="owx").save_to_string(serialization="ofn")
+    repairs: dict = {}
+    if _injected:
+        repairs["injected_km_declarations"] = len(_injected)
+    if removed_imports:
+        repairs["stripped_imports"] = removed_imports
+    return ofn, repairs, store
+
+
 class KmBackend:
     info = ReasonerInfo(
         name="km", profile="SROIQ / OWL 2 DL",
@@ -50,64 +114,17 @@ class KmBackend:
     def classify_ntriples(
         self, ntriples: str, version_id: str, params: dict | None = None
     ) -> ClassificationResult:
-        import io, json, time, tempfile, subprocess, os, logging, shutil as _sh
+        import json, time, tempfile, subprocess, os, logging, shutil as _sh
         from collections import defaultdict
         from datetime import datetime, timezone
         import pyoxigraph
-        import pyhornedowl
 
         route = (params or {}).get("route", "auto")
         OWL_THING = "http://www.w3.org/2002/07/owl#Thing"
         OWL_NOTHING = "http://www.w3.org/2002/07/owl#Nothing"
         t0 = time.monotonic()
 
-        # Drop owl:imports marker triples. The stored graph already holds the
-        # import closure materialised at ingest, so the markers are inert — but km
-        # refuses to classify while any is present (exit 3, "unresolved
-        # owl:imports"). Stripping them is lossless and lets km reason over the
-        # same single graph every other backend uses. Shared with robot_backend.
-        from imports_fix import strip_imports
-        ntriples, removed_imports = strip_imports(ntriples)
-
-        # NT -> RDF/XML -> OWL/XML -> functional syntax. Converting with
-        # horned-owl rather than handing km RDF matches Konclude's proven path and
-        # sidesteps km's stricter "RDF-to-OWL conversion must be complete or
-        # decline" rule.
-        store = pyoxigraph.Store()
-        store.bulk_load(io.BytesIO(ntriples.encode("utf-8")),
-                        format=pyoxigraph.RdfFormat.N_TRIPLES)
-        rdfxml = pyoxigraph.serialize(
-            (q.triple for q in store.quads_for_pattern(None, None, None, None)),
-            format=pyoxigraph.RdfFormat.RDF_XML,
-        ).decode("utf-8")
-        onto = pyhornedowl.open_ontology_from_string(rdfxml, serialization="rdf")
-        owx = onto.save_to_string(serialization="owx")
-        # horned-owl's RDF reader drops owl:AllDisjointClasses; reinstate it in the
-        # OWL/XML fed to km so disjointness-dependent inferences survive.
-        import disjoint_fix
-        owx = disjoint_fix.owl_xml_with_disjointness(owx, store)
-        # Feed km only the logical content: drop the ontology/version IRI (km
-        # mangles IRIs that start with it) and all annotations (km >= v1.4.4
-        # rejects reserved annotation properties and non-OWL-2 literal types),
-        # drop declarations of built-in IRIs such as xsd:date (km >= v1.4.4
-        # rejects them), and declare used-but-undeclared entities (km >= v1.4.4
-        # requires it), and expand prefixed names so km reports full IRIs (km
-        # #8). All are lossless for classification. See km_owx_fix.
-        import km_owx_fix
-        owx, _injected = km_owx_fix.prepare_owx_for_km(owx)
-        # Hand km functional syntax, not OWL/XML. With --route auto, km (v1.6.5
-        # and still v1.7.0) sends OWL/XML containing DL-safe rules to its slow
-        # ht_rules route, while the same content in functional syntax takes the
-        # ground-rule path: IAO took 1,320 s as OWL/XML and 0.3 s as functional
-        # syntax on v1.7.0 (km #7). With no prefixes left, horned-owl writes every
-        # IRI in full.
-        ofn = pyhornedowl.open_ontology_from_string(
-            owx, serialization="owx").save_to_string(serialization="ofn")
-        repairs: dict = {}
-        if _injected:
-            repairs["injected_km_declarations"] = len(_injected)
-        if removed_imports:
-            repairs["stripped_imports"] = removed_imports
+        ofn, repairs, store = prepare_ofn_for_km(ntriples)
 
         tmp = tempfile.mkdtemp()
         in_ofn = os.path.join(tmp, "in.ofn")
