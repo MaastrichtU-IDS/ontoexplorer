@@ -47,7 +47,11 @@ async def test_reasoners_route_proxies_service_payload(client, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_reasoners_route_propagates_service_error(client, monkeypatch):
+async def test_reasoners_route_empty_when_service_unreachable(client, monkeypatch):
+    # Instances deployed without a reasoner-service get a connection error here.
+    # The endpoint must degrade to an empty catalog (200 []), not 500: the
+    # frontend picker treats [] as "no reasoners available". See
+    # ontoexplorer-gh-dev regression (HTTP 500 on /api/v1/reasoners).
     import httpx
 
     class _Client:
@@ -62,5 +66,6 @@ async def test_reasoners_route_propagates_service_error(client, monkeypatch):
 
     monkeypatch.setattr(reasoning.httpx, "AsyncClient", lambda *a, **k: _Client())
 
-    with pytest.raises(httpx.ConnectError):
-        await client.get("/api/v1/reasoners")
+    r = await client.get("/api/v1/reasoners")
+    assert r.status_code == 200
+    assert r.json() == []

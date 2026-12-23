@@ -3,6 +3,8 @@
 import asyncio
 import re
 
+import httpx
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -42,7 +44,16 @@ reasoners_router = APIRouter(prefix="/api/v1", tags=["reasoners"])
 
 @reasoners_router.get("/reasoners", summary="List available reasoners")
 async def list_reasoners():
-    return await elk_list_reasoners()
+    # Instances deployed without a reasoner-service (reasoner_service_url left at
+    # its default, pointing nowhere) must not 500 this catalog endpoint: the
+    # frontend reasoner picker treats an empty list as "no reasoners available"
+    # and degrades gracefully. Only transport failures (connection refused,
+    # timeout) are swallowed; a reachable-but-erroring service still surfaces.
+    try:
+        return await elk_list_reasoners()
+    except httpx.RequestError:
+        log.warning("reasoners_service_unreachable_returning_empty")
+        return []
 
 _RDF_FORMATS = {"text/turtle": "turtle", "application/rdf+xml": "xml", "application/n-triples": "nt"}
 
