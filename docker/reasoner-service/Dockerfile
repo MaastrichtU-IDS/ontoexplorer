@@ -18,7 +18,7 @@
 
 # --- km-build: compile kobayashi-marust's `km` binary (Rust) ---
 FROM rust:1-slim-bookworm AS km-build
-ARG KM_REV=v2.1.0
+ARG KM_REV=v2.1.1
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 RUN git clone https://github.com/bio-ontology-research-group/kobayashi-marust.git /src \
@@ -64,7 +64,7 @@ COPY --from=km-build /km /usr/local/bin/km
 RUN chmod +x /usr/local/bin/km
 # km has no runtime --version, so bake the build rev in for the /reasoners version
 # field (km_backend reads $KM_VERSION). Redeclared here so the runtime stage sees it.
-ARG KM_REV=v2.1.0
+ARG KM_REV=v2.1.1
 ENV KM_VERSION=${KM_REV}
 
 # ROBOT (OWL API) lenient-parse fallback: a JRE + the pinned robot.jar. ROBOT is
