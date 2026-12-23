@@ -77,3 +77,25 @@ async def test_classify_v2_returns_when_done(monkeypatch, _no_sleep):
     monkeypatch.setattr(reasoning.httpx, "AsyncClient", lambda *a, **k: _C())
     out = await classify_v2(rdflib.Graph(), "v1", reasoner="whelk")
     assert out["status"] == "done"
+
+
+@pytest.mark.anyio
+async def test_classify_v2_result_ready_at_resubmit_is_not_a_timeout(monkeypatch, _no_sleep):
+    """If the run finishes just before a periodic re-submit, the service answers that
+    re-submit with "done". That is a success: fetch the result, don't time out."""
+    posts = []
+
+    class _C(_FakeClient):
+        async def post(self, *a, **k):
+            posts.append(k["json"]["force"])
+            return _Resp(202, {"status": "running" if len(posts) == 1 else "done"})
+
+        async def get(self, *a, **k):
+            if len(posts) == 1:
+                return _Resp(409, {})
+            return _Resp(200, {"superclasses": {"a": ["b"]}})
+
+    monkeypatch.setattr(reasoning.httpx, "AsyncClient", lambda *a, **k: _C())
+    out = await classify_v2("", "v1", reasoner="rustdl", force=True)
+    assert out == {"superclasses": {"a": ["b"]}}
+    assert posts == [True, False]

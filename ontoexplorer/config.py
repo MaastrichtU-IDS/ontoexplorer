@@ -80,6 +80,10 @@ class Settings(BaseSettings):
         default=3600,  # seconds — large ontologies (GO) can take >10 min
         validation_alias=AliasChoices("REASONER_SERVICE_TIMEOUT", "ELK_SERVICE_TIMEOUT"),
     )
+    # A reason job whose worker was killed (e.g. OOM) is never acked, so the broker
+    # redelivers it every visibility_timeout, forever. Give up on a redelivered job
+    # once this many runs in a row were interrupted; a new request still runs.
+    reason_max_interruptions: int = 2
     # Reasoner selected for an ontology when the ingest request omits one.
     default_reasoner: str = "rustdl"
 

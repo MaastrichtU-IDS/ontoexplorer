@@ -73,7 +73,7 @@ def _get_redis_client():
 
 
 async def classify_v2(
-    graph: rdflib.Graph,
+    graph: rdflib.Graph | str,
     version_id: str,
     reasoner: str = "rustdl",
     params: dict | None = None,
@@ -92,9 +92,12 @@ async def classify_v2(
     classification first so changed params take effect — applied only to the
     initial submit, never the periodic re-POSTs (which would otherwise discard a
     result that completed mid-poll).
+
+    ``graph`` may be N-Triples text, which is sent as is; prefer that for large
+    ontologies (see ``oxigraph.fetch_graph_ntriples``).
     """
     params = params or {}
-    ntriples = graph.serialize(format="nt")
+    ntriples = graph if isinstance(graph, str) else graph.serialize(format="nt")
     RESUBMIT_INTERVAL = 120  # re-POST if job still missing after this many seconds
 
     async def _submit(force_now: bool) -> dict:
@@ -127,9 +130,8 @@ async def classify_v2(
         # Re-POST periodically to recover from ELK restarts that lose the in-progress state
         if elapsed - last_resubmit >= RESUBMIT_INTERVAL:
             last_resubmit = elapsed
-            posted = await _submit(False)
-            if posted.get("status") == "done":
-                break
+            # "done" here means it finished since the last poll: the GET below returns it.
+            await _submit(False)
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             poll = await client.get(_elk_url(f"/classify/{version_id}?reasoner={reasoner}"))
