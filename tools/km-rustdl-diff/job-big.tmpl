@@ -1,0 +1,33 @@
+apiVersion: batch/v1
+kind: Job
+metadata: {name: kmdiff-bN, namespace: ontoexplorer-dev}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 172800
+  template:
+    metadata: {labels: {app: kmdiff-shard, shard: "bN"}}
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: diff
+        image: ghcr.io/maastrichtu-ids/ontoexplorer-reasoner-service:0.4.251
+        imagePullPolicy: IfNotPresent
+        command: ["sh","-c"]
+        args:
+        - |
+          cp /work/km-lenient /tmp/km-lenient && chmod +x /tmp/km-lenient
+          export KM_BIN=/tmp/km-lenient
+          echo "== big shard bN: $(wc -l < /work/bigN.txt) versions =="
+          python /work/km_rustdl_diff.py /work/bigN.txt
+        env:
+        - {name: OXIGRAPH, value: "http://oxigraph-content:7878"}
+        - {name: PER_ITEM_TIMEOUT, value: "650"}
+        - {name: RUSTDL_CAP_GB, value: "7"}
+        - {name: KM_CAP_GB, value: "4"}
+        - {name: AUX_CAP_GB, value: "6"}
+        - {name: RUSTDL_GLOBAL_MS, value: "180000"}
+        - {name: CHILD_WALL, value: "1500"}
+        - {name: PYTHONUNBUFFERED, value: "1"}
+        resources: {requests: {cpu: "1", memory: "4Gi"}, limits: {memory: "12Gi", cpu: "2"}}
+        volumeMounts: [{name: work, mountPath: /work}]
+      volumes: [{name: work, configMap: {name: kmdiff-bN}}]
