@@ -1,8 +1,9 @@
 """Tests for the km OWL/XML input preparation (km_owx_fix).
 
-Covers the pure OWL/XML transforms (header IRIs and annotations stripped,
-missing declarations injected) and end-to-end km classifications that fail or
-return wrong IRIs without them.
+Covers the pure OWL/XML transforms (annotations stripped, built-in
+declarations dropped, missing declarations injected), end-to-end km
+classifications that fail without them, and the backend's strict-then-lenient
+km run.
 """
 from __future__ import annotations
 
@@ -77,7 +78,7 @@ def test_abbreviated_iris_are_resolved_through_prefixes():
     assert kof.undeclared_entities(_root(owx)) == [("Class", A)]
 
 
-def test_strip_removes_header_iris_and_every_annotation():
+def test_strip_removes_every_annotation_and_keeps_the_header():
     owx = _owx(
         f'<Annotation><AnnotationProperty IRI="{OWL}versionIRI"/><IRI>{ONTO}/1.0</IRI></Annotation>'
         f'<Declaration><Class IRI="{A}"/></Declaration>'
@@ -87,11 +88,12 @@ def test_strip_removes_header_iris_and_every_annotation():
         f'<Literal datatypeIRI="{XSD_DATE}">2025-06-02</Literal></AnnotationAssertion>'
         f'<SubAnnotationPropertyOf><AnnotationProperty IRI="{IAO_NOTE}"/>'
         f'<AnnotationProperty IRI="{RDFS_LABEL}"/></SubAnnotationPropertyOf>',
-        attrs=f' xml:base="{ONTO}" ontologyIRI="{ONTO}" versionIRI="{ONTO}/1.0"',
+        attrs=f' ontologyIRI="{ONTO}" versionIRI="{ONTO}/1.0"',
     )
     root = _root(owx)
-    assert kof.strip_header_and_annotations(root) == 4
-    assert root.attrib == {}
+    assert kof.strip_annotations(root) == 4
+    # km v2.1.1 no longer mangles IRIs under the ontology IRI (km #6).
+    assert root.attrib == {"ontologyIRI": ONTO, "versionIRI": f"{ONTO}/1.0"}
     tags = [kof._local(e.tag) for e in root.iter()]
     for gone in ("Annotation", "AnnotationAssertion", "SubAnnotationPropertyOf", "Literal"):
         assert gone not in tags
@@ -112,30 +114,14 @@ def test_drops_declarations_of_builtin_iris_only():
     assert sum(1 for e in root if kof._local(e.tag) == "SubClassOf") == 1
 
 
-def test_expand_prefixes_rewrites_abbreviations_and_drops_prefix_elements():
-    owx = _owx(
-        '<Declaration><Class abbreviatedIRI="ex:A"/></Declaration>'
-        '<SubClassOf><Class abbreviatedIRI="ex:A"/><Class abbreviatedIRI="owl:Thing"/></SubClassOf>'
-        '<SubClassOf><Class abbreviatedIRI="nope:X"/><Class IRI="http://ex/B"/></SubClassOf>',
-        head=f'<Prefix name="ex" IRI="{ONTO}/"/>',
-    )
-    root = _root(owx)
-    assert kof.expand_prefixes(root) == 3  # ex:A twice, owl:Thing via the standard prefix
-    assert not [e for e in root if kof._local(e.tag) == "Prefix"]
-    iris = [e.get("IRI") for e in root.iter() if e.get("IRI")]
-    assert iris == [A, A, f"{OWL}Thing", "http://ex/B"]
-    # An unknown prefix is left for km to report rather than guessed.
-    assert [e.get("abbreviatedIRI") for e in root.iter() if e.get("abbreviatedIRI")] == ["nope:X"]
-
-
-def test_prepare_strips_injects_and_round_trips():
+def test_prepare_injects_and_round_trips():
     owx = _owx(f'<SubClassOf><Class IRI="{A}"/><Class IRI="{B}"/></SubClassOf>',
                attrs=f' ontologyIRI="{ONTO}" versionIRI="{ONTO}/1.0"')
     out, injected = kof.prepare_owx_for_km(owx)
     assert injected == [("Class", A), ("Class", B)]
     root = _root(out)
     assert root.tag == f"{{{OWL}}}Ontology"
-    assert "ontologyIRI" not in root.attrib and "versionIRI" not in root.attrib
+    assert root.get("ontologyIRI") == ONTO
     assert kof.undeclared_entities(root) == []
     assert 'xmlns="http://www.w3.org/2002/07/owl#"' in out  # default ns kept, no ns0:
 
@@ -177,9 +163,9 @@ def _decl(iri: str) -> str:
 
 
 def test_km_returns_full_iris_when_classes_extend_the_ontology_iri():
-    """Classes under the ontology IRI (Pizza's layout). km mangles IRIs that
-    start with the ontology IRI unless the header IRIs are stripped: km v1.3.0
-    returned '/A'-style IRIs, km v1.5.3 failed to parse its own output."""
+    """Classes under the ontology IRI (Pizza's layout). km v1.3.0 returned
+    '/A'-style IRIs for them and km v1.5.3 failed to parse its own output, so
+    the header IRIs used to be stripped; km v2.1.1 reads them as they are."""
     backend = _km_backend()
     nt = (f"<{ONTO}> <{RDF_TYPE}> <{OWL}Ontology> .\n"
           f"<{ONTO}> <{OWL}versionIRI> <{ONTO}/1.0> .\n"
@@ -267,11 +253,10 @@ def test_km_ignores_declared_builtin_datatype():
     assert result.superclasses.get(A) == [C]
 
 
-def test_backend_feeds_km_functional_syntax_with_full_iris(monkeypatch):
-    """km (v1.6.5, v1.7.0) routes OWL/XML with DL-safe rules to a slow route
-    (IAO: 1,320 s vs 0.3 s as functional syntax, km #7), and echoes prefixed names
-    back (km #8). The backend must hand km prefix-free functional syntax.
-    Runs without the km binary: subprocess.run is replaced."""
+def test_backend_feeds_km_functional_syntax_and_asks_for_full_iris(monkeypatch):
+    """The backend hands km functional syntax (what `km ofn` for /incremental
+    reads too) and asks for full IRIs, so km never echoes prefixed names back
+    (km #8). Runs without the km binary: subprocess.run is replaced."""
     pytest.importorskip("pyoxigraph")
     pytest.importorskip("pyhornedowl")
     import json
@@ -295,14 +280,111 @@ def test_backend_feeds_km_functional_syntax_with_full_iris(monkeypatch):
     result = KmBackend().classify_ntriples(nt, "test-km-functional", {"route": "auto"})
 
     cmd = seen["cmd"]
-    assert cmd[1:6] == ["classify", "--route", "auto", "--format", "functional"]
+    assert cmd[1:8] == ["classify", "--route", "auto", "--format", "functional",
+                        "--iris", "full"]
+    assert "--lenient" not in cmd
     assert cmd[-1].endswith(".ofn")
     text = seen["input"]
     assert text.lstrip().startswith("Ontology(")
-    assert "Prefix(" not in text
     assert f"SubClassOf(<{A}> <{B}>)" in text
-    assert ONTO + ">" not in text  # header IRI stripped (km #6)
     assert result.superclasses.get(A) == [C]
+    assert result.complete is True
+    assert result.repairs == {"injected_km_declarations": 3}
+
+
+_NOT_DL = ('invalid OWL 2 DL input: literal "2007"^^<http://www.w3.org/2001/XMLSchema#date> '
+           "has no lexical interpretation in the OWL 2 datatype map\n"
+           "hint: --lenient ignores the parts of the input that are not OWL 2 DL, with a "
+           "warning, and classifies the rest")
+
+
+def _fake_km(monkeypatch, strict, lenient_warnings=()):
+    """Replace subprocess.run with a km that answers ``strict`` = (rc, stderr)
+    without --lenient and A ⊑ B ⊑ C with the given warnings with it."""
+    import json
+    import subprocess
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if "--lenient" not in cmd:
+            rc, err = strict
+            if rc:
+                return subprocess.CompletedProcess(cmd, rc, stdout="", stderr=err)
+        out = {"consistent": True, "subsumptions": [[A, B], [A, C], [B, C]],
+               "unsatisfiable": [], "dropped": 0}
+        if "--lenient" in cmd:
+            out["lenient"] = list(lenient_warnings)
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(out), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return calls
+
+
+def _abc_nt() -> str:
+    return _decl(A) + _decl(B) + _decl(C) + f"<{A}> <{RDFS_SUB}> <{B}> .\n<{B}> <{RDFS_SUB}> <{C}> .\n"
+
+
+def test_backend_retries_with_lenient_when_km_rejects_non_dl_input(monkeypatch):
+    pytest.importorskip("pyoxigraph")
+    pytest.importorskip("pyhornedowl")
+    from km_backend import KmBackend
+
+    calls = _fake_km(monkeypatch, (2, _NOT_DL), [
+        "accepted 1 unknown datatype occurrence(s) as free",
+        "read 1 data property assertion(s) with a value of a datatype outside OWL 2 "
+        "(<http://www.w3.org/2001/XMLSchema#date>) as an unknown value"])
+    result = KmBackend().classify_ntriples(_abc_nt(), "test-km-lenient")
+    assert [("--lenient" in c) for c in calls] == [False, True]
+    assert result.superclasses.get(A) == [C]
+    assert result.repairs == {"km_lenient_rewrites": 2}
+    assert result.complete is True  # nothing logical was ignored
+
+
+def test_lenient_result_that_ignored_axioms_is_marked_incomplete(monkeypatch):
+    pytest.importorskip("pyoxigraph")
+    pytest.importorskip("pyhornedowl")
+    from km_backend import KmBackend
+
+    _fake_km(monkeypatch, (2, _NOT_DL), [
+        "accepted 4 unknown datatype occurrence(s) as free",
+        "ignored 4 axiom(s) outside OWL 2 DL: IRI <...> is used with incompatible "
+        "entity types {ObjectProperty, DataProperty, Individual}"])
+    result = KmBackend().classify_ntriples(_abc_nt(), "test-km-lenient-ignored")
+    assert result.repairs == {"km_lenient_rewrites": 2, "km_lenient_ignored_axioms": 4}
+    assert result.complete is False
+
+
+@pytest.mark.parametrize("rc, err", [
+    (2, "error: something else went wrong"),           # no --lenient hint
+    (3, "unsupported: cannot validate or reason over unresolved owl:imports"),
+])
+def test_backend_does_not_retry_other_km_failures(monkeypatch, rc, err):
+    pytest.importorskip("pyoxigraph")
+    pytest.importorskip("pyhornedowl")
+    from km_backend import KmBackend
+
+    calls = _fake_km(monkeypatch, (rc, err))
+    with pytest.raises(ValueError if rc == 3 else RuntimeError):
+        KmBackend().classify_ntriples(_abc_nt(), "test-km-no-retry")
+    assert len(calls) == 1
+
+
+def test_km_classifies_a_malformed_data_literal_via_lenient():
+    """A data property assertion whose literal is outside xsd:date's lexical
+    space: strict km rejects the ontology (exit 2), the lenient retry reads the
+    value as opaque and the class hierarchy still comes back."""
+    backend = _km_backend()
+    p, i = "http://ex/p", "http://ex/i"
+    nt = (_abc_nt()
+          + f"<{p}> <{RDF_TYPE}> <{OWL}DatatypeProperty> .\n"
+          + f"<{i}> <{RDF_TYPE}> <{OWL}NamedIndividual> .\n"
+          + f'<{i}> <{p}> "2007"^^<{XSD_DATE}> .\n')
+    result = backend.classify_ntriples(nt, "test-km-lenient-real")
+    assert result.superclasses.get(A) == [C]
+    assert result.repairs.get("km_lenient_rewrites", 0) >= 1
+    assert result.complete is True
 
 
 def test_km_reports_unsatisfiable_class_via_empty_property_domain():
