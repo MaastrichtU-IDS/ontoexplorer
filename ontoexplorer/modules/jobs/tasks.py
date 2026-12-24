@@ -1005,25 +1005,6 @@ async def _run_reasoning(db, version_id: str, user_id: str | None = None,
         raise
 
 
-def _version_is_el_profile(version_id: str) -> bool:
-    """True if the version's cached OWL 2 profile report marks it in the EL profile.
-
-    The report is computed during indexing and cached in Redis by owl_profile.
-    Returns False if it's missing or unreadable (safe default: full DL path).
-    """
-    import json
-    try:
-        from ontoexplorer.modules.owl_profile.cache import owl_profile_cache_key
-        from ontoexplorer.modules.search.indexer import _get_redis
-        raw = _get_redis().get(owl_profile_cache_key(version_id))
-        if not raw:
-            return False
-        return bool(json.loads(raw).get("el", {}).get("in_profile"))
-    except Exception:
-        log.exception("el_profile_lookup_failed", version_id=version_id)
-        return False
-
-
 def _is_timeout_failure(exc: Exception) -> bool:
     """True if a reasoner-service failure denotes a TIMEOUT (the full tableau
     exceeded a deadline) rather than a parse/backend crash.
@@ -1130,9 +1111,9 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
                     graph=graph_iri(ontology_id, version_id))
 
     # Resolve the version's reasoner profile (reference-binding) into the effective
-    # parameter dict passed to the reasoner. A profile's params win; when it's
-    # silent we still auto-enable rustdl EL-saturation for EL-profile ontologies
-    # (rustdl's SROIQ tableau is O(n²) and blows up on large EL ontologies like GO).
+    # parameter dict passed to the reasoner. EL saturation is not chosen from the OWL
+    # profile: on the 394 EL-profile versions, full rustdl always finished, took no
+    # longer, and found unsatisfiable classes in two of them that EL saturation missed.
     from sqlalchemy import select as _select
     from ontoexplorer.models.db import Job, ReasonerProfile
     params: dict = {}
@@ -1142,8 +1123,6 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
         )).scalar_one_or_none()
         if prof:
             params = dict(prof.params or {})
-    if version.reasoner == "rustdl" and "saturation_only" not in params and _version_is_el_profile(version_id):
-        params["saturation_only"] = True
 
     # Record the effective run on the job for provenance (reference-binding
     # resolves params at run time, so snapshot what was actually used).
@@ -1164,7 +1143,7 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
             asserted_nt, version_id, reasoner=r, params=p, force=True
         )
         # Fetch the full classification result for Oxigraph persistence.
-        async with _httpx.AsyncClient(timeout=60.0) as client:
+        async with _httpx.AsyncClient(timeout=reasoning_client.RESULT_TIMEOUT_S) as client:
             resp = await client.get(
                 f"{_get_settings().reasoner_service_url}/classify/{version_id}?reasoner={r}"
             )
@@ -1309,7 +1288,6 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
     # asserted edges, which indexing writes concurrently on another queue.
     try:
         import time as _t
-        from ontoexplorer.clients.reasoning import get_classification
         from ontoexplorer.modules.hierarchy.edges import (
             INFERRED_KIND,
             reduce_direct_inferred,
@@ -1318,7 +1296,9 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
         )
 
         _t0 = _t.monotonic()
-        _c = await get_classification(version_id, reasoner=version.reasoner)
+        # Not get_classification(): its in-process cache kept every result in the
+        # worker's memory and could return the previous run's result.
+        _c = classification
         # Union in every named class: EL reasoners omit classes with no
         # non-trivial subsumptions, and those are exactly the top-level classes
         # that must still appear as inferred roots.

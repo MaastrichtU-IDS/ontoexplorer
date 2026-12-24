@@ -72,6 +72,10 @@ def _get_redis_client():
 
 
 
+# Time allowed for sending an ontology to the service, or for reading its result.
+RESULT_TIMEOUT_S = 900.0
+
+
 async def classify_v2(
     graph: rdflib.Graph | str,
     version_id: str,
@@ -101,7 +105,7 @@ async def classify_v2(
     RESUBMIT_INTERVAL = 120  # re-POST if job still missing after this many seconds
 
     async def _submit(force_now: bool) -> dict:
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=RESULT_TIMEOUT_S) as client:
             resp = await client.post(_elk_url("/classify"),
                                      json={"ntriples": ntriples, "version_id": version_id,
                                            "reasoner": reasoner, "params": params,
@@ -120,6 +124,8 @@ async def classify_v2(
     # Poll GET /classify/{version_id} until 200 or timeout
     max_wait = get_settings().reasoner_service_timeout
     poll_interval = 5
+    # Once the run is done, a poll returns the whole result, which takes minutes for
+    # the largest ontologies.
     elapsed = 0
     last_resubmit = 0
 
@@ -133,7 +139,7 @@ async def classify_v2(
             # "done" here means it finished since the last poll: the GET below returns it.
             await _submit(False)
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=RESULT_TIMEOUT_S) as client:
             poll = await client.get(_elk_url(f"/classify/{version_id}?reasoner={reasoner}"))
         if poll.status_code == 200:
             return poll.json()

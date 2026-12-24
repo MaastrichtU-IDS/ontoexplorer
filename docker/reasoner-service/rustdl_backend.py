@@ -23,9 +23,10 @@ class RustdlBackend:
         param_schema=(
             {"key": "saturation_only", "type": "bool", "default": False,
              "label": "EL saturation only",
-             "help": "Skip the SROIQ tableau and classify via EL closure only — "
-                     "complete for EL-profile ontologies and far faster. Auto-enabled "
-                     "for EL-profile ontologies even when unset."},
+             "help": "Skip the SROIQ tableau and classify via EL closure only. Can miss "
+                     "unsatisfiable classes and other non-EL consequences, even on "
+                     "ontologies in the EL profile. Used automatically only after a "
+                     "timeout."},
             {"key": "per_pair_timeout_ms", "type": "int", "default": 200, "min": 0,
              "label": "Per-pair timeout (ms)",
              "help": "Max time per pairwise subsumption test in tableau mode. 0 = unbounded."},
@@ -126,11 +127,9 @@ class RustdlBackend:
             format=pyoxigraph.RdfFormat.RDF_XML,
         )
 
-        # saturation_only skips the SROIQ tableau and classifies via EL closure
-        # only — complete for EL-profile ontologies and dramatically faster on
-        # large ones (the per-pair tableau is O(n²) and OOMs/times out on e.g.
-        # GO's tens of thousands of classes). The API sets this for EL-profile
-        # ontologies; the per-pair/global bounds are irrelevant in that mode.
+        # saturation_only skips the SROIQ tableau and classifies via EL closure only.
+        # Set by a reasoner profile, or by the API as the fallback after a timeout. The
+        # per-pair/global bounds are irrelevant in that mode.
         if saturation_only:
             logging.getLogger("reasoner-service").info(
                 "rustdl_saturation_only version_id=%s", version_id)
@@ -204,8 +203,15 @@ class RustdlBackend:
         # ~0.003 ms/call) once, then compute the transitive closure ourselves in
         # a single near-linear pass. Verified on GO to reproduce superclasses_of
         # exactly (0 mismatches over a 1.4k-class sample) in ~0.5s total.
+        #
+        # An unsatisfiable class is below every class, which says nothing about it and
+        # can add millions of links. Give it only what follows from its asserted
+        # parents; `unsatisfiable` reports the rest.
+        unsatisfiable = set(cls.unsatisfiable)
         direct_inf: dict[str, list[str]] = {
-            c: [s for s in cls.direct_subsumers(c) if s != c and s != OWL_THING]
+            c: [s for s in (direct_sup.get(c, ()) if c in unsatisfiable
+                            else cls.direct_subsumers(c))
+                if s not in (c, OWL_THING, OWL_NOTHING)]
             for c in classes
         }
         _closure: dict[str, set[str]] = {}
@@ -238,7 +244,6 @@ class RustdlBackend:
 
         # direct_subsumers(c) leaves out the classes equivalent to c, so add them.
         # Not for unsatisfiable classes, which are all equivalent to each other.
-        unsatisfiable = set(cls.unsatisfiable)
 
         superclasses: dict[str, list[str]] = {}
         for c in classes:
