@@ -4,11 +4,11 @@ A cross-reasoner differential that runs **both** reasoners used by the
 reasoner-service — `rustdl` (primary, in-process native) and `km`
 (kobayashi-marust, soundness-certified, external binary, run `--lenient`) —
 over every version in the OntoExplorer catalogue, on the **identical repaired
-triples**, and records where their classifications differ. Divergences are
-rustdl-bug candidates (km is soundness-certified).
+triples**, and records where their classifications differ. A divergence is a
+starting point for investigation, not proof of a bug in either reasoner.
 
-First full run: 2,164 versions, 90.0% agreement on the 1,916 both-complete,
-225 real divergences. Findings in [`REPORT.md`](REPORT.md); tracked upstream
+First full run: 2,164 versions. On the 1,916 that both classified completely, the
+reasoners agree on 95.3%, after correcting for the two problems below. Findings in [`REPORT.md`](REPORT.md); tracked upstream
 at MaastrichtU-IDS/rustdl#775.
 
 ## What it compares
@@ -20,8 +20,16 @@ For each catalogue version it fetches the asserted triples from
 byte-identical input, runs each reasoner, and diffs the transitive named-class
 superclass closure (inferred + asserted, excluding `owl:Thing`).
 
-A **real divergence** = both reasoners returned `ok` AND `complete`, yet the
+A **raw divergence** = both reasoners returned `ok` AND `complete`, yet the
 closures differ (so neither incompleteness nor a crash explains it).
+
+**Known problems with the raw counts** (see `REPORT.md`):
+
+- Unsatisfiable classes are not compared separately. rustdl's result lists every
+  superclass of such a class and km's does not, so identical answers can differ by
+  millions of pairs.
+- `rustdl_backend` drops inferred links between equivalent classes, which then
+  show up as km-only pairs.
 
 ## Architecture
 
