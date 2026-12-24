@@ -94,3 +94,16 @@ def test_justify_builds_then_reuses_cached_ofn(monkeypatch):
     sets2, _ = b.justify(NT, f"{EX}A", f"{EX}C", 1, version_id="v1")  # hit → reuse
     assert len(sets2) >= 1
     assert state["writes"] == 1  # not rebuilt or re-stored
+
+
+def test_inferred_equivalents_are_superclasses_of_each_other():
+    # A, B and C are equivalent through a subclass cycle; E sits below, D above.
+    sub = "<http://www.w3.org/2000/01/rdf-schema#subClassOf>"
+    pairs = ("AB", "BC", "CA", "CD", "EB")
+    nt = "".join(f"<{EX}{c}> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> "
+                 f"<http://www.w3.org/2002/07/owl#Class> .\n" for c in "ABCDE")
+    nt += "".join(f"<{EX}{a}> {sub} <{EX}{b}> .\n" for a, b in pairs)
+    r = RustdlBackend().classify_ntriples(nt, "v-test")
+    got = {c.removeprefix(EX): "".join(sorted(s.removeprefix(EX) for s in sups))
+           for c, sups in r.superclasses.items()}
+    assert got == {"A": "CD", "B": "AD", "C": "B", "E": "ACD"}
