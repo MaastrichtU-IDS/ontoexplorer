@@ -107,3 +107,18 @@ def test_inferred_equivalents_are_superclasses_of_each_other():
     got = {c.removeprefix(EX): "".join(sorted(s.removeprefix(EX) for s in sups))
            for c, sups in r.superclasses.items()}
     assert got == {"A": "CD", "B": "AD", "C": "B", "E": "ACD"}
+
+
+def test_unsatisfiable_class_keeps_only_links_from_asserted_parents():
+    # U is below the disjoint A and B, so it is a subclass of everything, X included.
+    rdf, rdfs, owl = ("http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+                      "http://www.w3.org/2000/01/rdf-schema#", "http://www.w3.org/2002/07/owl#")
+    nt = "".join(f"<{EX}{c}> <{rdf}type> <{owl}Class> .\n" for c in "ABTUVX")
+    nt += "".join(f"<{EX}{a}> <{rdfs}subClassOf> <{EX}{b}> .\n"
+                  for a, b in ("UA", "UB", "AT", "VU"))
+    nt += f"<{EX}A> <{owl}disjointWith> <{EX}B> .\n"
+    r = RustdlBackend().classify_ntriples(nt, "v-test")
+    assert sorted(r.unsatisfiable) == [f"{EX}U", f"{EX}V"]
+    got = {c.removeprefix(EX): "".join(sorted(s.removeprefix(EX) for s in sups))
+           for c, sups in r.superclasses.items()}
+    assert got == {"U": "T", "V": "ABT"}
