@@ -272,6 +272,7 @@ class RustdlBackend:
             duration_ms=round((time.monotonic() - t0) * 1000, 1),
             repairs=repairs,
             complete=bool(cls.complete),
+            inconsistent=bool(cls.inconsistent),
         )
 
     def justify(self, ntriples: str, sub: str, sup: str,

@@ -29,6 +29,8 @@ import threading
 # and an optional address-space cap.
 from classify_worker import _apply_memory_cap, _configure_native_stacks
 
+OWL_THING = "http://www.w3.org/2002/07/owl#Thing"
+
 
 def main() -> int:
     if len(sys.argv) != 4:
@@ -59,6 +61,9 @@ def main() -> int:
             backend = get_backend(reasoner)
             result = backend.classify_ntriples(ntriples, "_adhoc_consistency_", params)
             holder["unsatisfiable"] = list(result.unsatisfiable)
+            # The parent reads owl:Thing in this list as "inconsistent".
+            if result.inconsistent and OWL_THING not in holder["unsatisfiable"]:
+                holder["unsatisfiable"].append(OWL_THING)
             holder["ok"] = True
         except BaseException as exc:  # noqa: BLE001 - propagate to the main thread
             holder["exc"] = exc

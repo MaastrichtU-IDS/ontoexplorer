@@ -226,6 +226,7 @@ class KmBackend:
             proof_traces={},
             duration_ms=round((time.monotonic() - t0) * 1000, 1),
             repairs=repairs,
+            inconsistent=result.get("consistent") is False,
         )
 
     def justify(self, ntriples, sub, sup, max_justifications, version_id=None):
