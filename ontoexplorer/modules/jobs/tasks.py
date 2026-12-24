@@ -3,7 +3,6 @@
 import asyncio
 
 import pyoxigraph
-import rdflib
 from celery import Celery
 from celery.schedules import crontab
 
@@ -382,6 +381,9 @@ def _connect_worker_process_init():
 _connect_worker_process_init()
 
 
+INTERRUPTED_ERROR = "Interrupted: worker restarted"
+
+
 def _reset_orphaned_jobs(sender=None, **kwargs):
     """Mark any jobs stuck in 'running' as failed — they were interrupted by a worker restart."""
     import asyncio
@@ -394,10 +396,11 @@ def _reset_orphaned_jobs(sender=None, **kwargs):
             result = await db.execute(
                 text("""
                     UPDATE jobs SET status='failed', finished_at=now(),
-                        error='Interrupted: worker restarted'
+                        error=:error
                     WHERE status='running'
                     RETURNING id
-                """)
+                """),
+                {"error": INTERRUPTED_ERROR},
             )
             ids = [r[0] for r in result.fetchall()]
             await db.commit()
@@ -903,9 +906,13 @@ def reason_ontology(self, version_id: str, user_id: str | None = None) -> dict:
     import time
     from ontoexplorer.database import make_celery_db_session
 
+    # Set by the broker when an earlier delivery of this same message was never acked.
+    redelivered = bool((self.request.delivery_info or {}).get("redelivered"))
+
     async def _run():
         async with make_celery_db_session()() as db:
-            return await _run_reasoning(db, version_id, user_id=user_id)
+            return await _run_reasoning(db, version_id, user_id=user_id,
+                                        redelivered=redelivered)
 
     t0 = time.monotonic()
     try:
@@ -934,8 +941,31 @@ def reason_ontology(self, version_id: str, user_id: str | None = None) -> dict:
         raise self.retry(exc=exc, countdown=120) from exc
 
 
-async def _run_reasoning(db, version_id: str, user_id: str | None = None) -> dict:
-    """Async body of the reasoning task."""
+async def _interrupted_reason_runs(db, version_id: str) -> int:
+    """How many reason runs of this version were interrupted since one last succeeded."""
+    from sqlalchemy import func, select
+
+    from ontoexplorer.models.db import Job
+
+    of_version = (Job.version_id == version_id, Job.type == "reason")
+    last_done = (await db.execute(
+        select(func.max(Job.created_at)).where(*of_version, Job.status == "done")
+    )).scalar()
+    query = select(func.count()).select_from(Job).where(
+        *of_version, Job.status == "failed", Job.error == INTERRUPTED_ERROR)
+    if last_done is not None:
+        query = query.where(Job.created_at > last_done)
+    return (await db.execute(query)).scalar_one()
+
+
+async def _run_reasoning(db, version_id: str, user_id: str | None = None,
+                         redelivered: bool = False) -> dict:
+    """Async body of the reasoning task.
+
+    ``redelivered`` marks a message whose earlier delivery died with its worker.
+    Such a job is refused once it has been interrupted too often: raising acks the
+    message, which ends the kill-and-redeliver loop.
+    """
     from sqlalchemy import select
 
     from ontoexplorer.models.db import OntologyVersion
@@ -955,6 +985,13 @@ async def _run_reasoning(db, version_id: str, user_id: str | None = None) -> dic
     await tracker.mark_running(db, job.id)
 
     try:
+        if redelivered:
+            interrupted = await _interrupted_reason_runs(db, version_id)
+            if interrupted >= get_settings().reason_max_interruptions:
+                from ontoexplorer.clients.reasoning import ReasoningFailed
+                raise ReasoningFailed(
+                    f"Not retried: the worker was killed during {interrupted} earlier runs, "
+                    "probably out of memory. Request reasoning again to force a new run.")
         return await _reason_and_persist(db, version, version_id, ontology_id, job.id)
     except Exception as exc:
         # Mark this attempt failed so a crash/timeout doesn't leave a zombie
@@ -1082,39 +1119,15 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
     exception instead of leaving it 'running'.
     """
     from ontoexplorer.clients import reasoning as reasoning_client
-    from ontoexplorer.clients.oxigraph import get_store, graph_iri
+    from ontoexplorer.clients.oxigraph import fetch_graph_ntriples, get_store, graph_iri
     from ontoexplorer.modules.jobs import tracker
     from ontoexplorer.modules.webhooks.delivery import broadcast_event
 
-    # Fetch asserted triples from Oxigraph
-    store = get_store()
-    asserted_iri = graph_iri(ontology_id, version_id, inferred=False)
-    asserted_graph = rdflib.Graph()
-    named_node = pyoxigraph.NamedNode(asserted_iri)
-    for quad in store.quads_for_pattern(None, None, None, named_node):
-        # subject
-        if isinstance(quad.subject, pyoxigraph.NamedNode):
-            s = rdflib.URIRef(quad.subject.value)
-        else:
-            s = rdflib.BNode(quad.subject.value)
-        # predicate (always a NamedNode in valid RDF)
-        p = rdflib.URIRef(quad.predicate.value)
-        # object
-        o_raw = quad.object
-        if isinstance(o_raw, pyoxigraph.NamedNode):
-            o = rdflib.URIRef(o_raw.value)
-        elif isinstance(o_raw, pyoxigraph.Literal):
-            if o_raw.language:
-                o = rdflib.Literal(o_raw.value, lang=o_raw.language)
-            else:
-                dt = rdflib.URIRef(o_raw.datatype.value) if o_raw.datatype else None
-                o = rdflib.Literal(o_raw.value, datatype=dt)
-        else:
-            o = rdflib.BNode(o_raw.value)
-        asserted_graph.add((s, p, o))
-
-    if len(asserted_graph) == 0:
-        log.warning("reasoning_empty_graph", version_id=version_id, graph=asserted_iri)
+    # Fetch asserted triples from Oxigraph, already serialized as N-Triples.
+    asserted_nt = fetch_graph_ntriples(ontology_id, version_id)
+    if not asserted_nt:
+        log.warning("reasoning_empty_graph", version_id=version_id,
+                    graph=graph_iri(ontology_id, version_id))
 
     # Resolve the version's reasoner profile (reference-binding) into the effective
     # parameter dict passed to the reasoner. A profile's params win; when it's
@@ -1148,7 +1161,7 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
     async def _classify(p: dict, reasoner: str | None = None) -> dict:
         r = reasoner or version.reasoner
         await reasoning_client.classify_v2(
-            asserted_graph, version_id, reasoner=r, params=p, force=True
+            asserted_nt, version_id, reasoner=r, params=p, force=True
         )
         # Fetch the full classification result for Oxigraph persistence.
         async with _httpx.AsyncClient(timeout=60.0) as client:
@@ -1261,6 +1274,7 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
             _http_load_graph(_ep, inferred_iri, inferred_nt, "application/n-triples", replace=True)
         else:
             import io as _io
+            store = get_store()
             inferred_named = pyoxigraph.NamedNode(inferred_iri)
             store.remove_graph(inferred_named)
             store.add_graph(inferred_named)

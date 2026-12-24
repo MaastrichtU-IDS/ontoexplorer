@@ -228,6 +228,22 @@ def _http_fetch_graph(endpoint: str, iri: str) -> bytes:
     return r.content
 
 
+def fetch_graph_ntriples(ontology_id: str, version_id: str) -> str:
+    """Return a version's asserted graph as N-Triples text ("" if empty/missing).
+
+    The store serializes the graph itself. Rebuilding it as an rdflib.Graph first
+    costs over 1.5 KB and about a minute per million triples: a 12.6M-triple
+    ontology took 14 minutes and ~19 GiB before reasoning had even started.
+    """
+    iri = graph_iri(ontology_id, version_id)
+    store = get_store()
+    if isinstance(store, _HttpStoreProxy):
+        return _http_fetch_graph(store._ep, iri).decode("utf-8")
+    return store.dump(
+        format=pyoxigraph.RdfFormat.N_TRIPLES, from_graph=pyoxigraph.NamedNode(iri)
+    ).decode("utf-8")
+
+
 def local_store_with_graphs(store, graph_iris: "list[str]"):
     """Return an in-memory `Store` holding `graph_iris` (fetched once each) when
     `store` is the HTTP proxy; otherwise return `store` unchanged.
