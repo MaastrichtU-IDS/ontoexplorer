@@ -1253,6 +1253,12 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
     # curators see this hierarchy came from an OWL-API-repaired parse.
     if robot_fallback:
         version.reason_repairs = {**version.reason_repairs, "robot_fallback": 1}
+    # A partial result (e.g. rustdl's global timeout) is sound but misses links. Keep
+    # it, visibly flagged: replacing it with EL saturation could lose non-EL links.
+    if classification.get("complete") is False:
+        log.warning("reasoning_partial_result", version_id=version_id,
+                    reasoner=version.reasoner)
+        version.reason_repairs = {**version.reason_repairs, "partial": 1}
 
     # Build inferred N-Triples from superclasses index
     inferred_nt_lines = []

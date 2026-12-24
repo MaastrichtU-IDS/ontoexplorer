@@ -588,7 +588,7 @@ function OntologyMeta({ iri, version, lang, ownerDisplayName, ownerOrcid, resolv
           {version.reason_repairs && Object.keys(version.reason_repairs).length > 0 && (
             <MetaRow label="Repairs">
               <span
-                title="Adjustments the reasoner made to classify this version. Input repairs work around non-conformant published source that horned-owl's strict reader cannot parse as-is (applied in-memory only — the stored ontology is unchanged). EL saturation means the hierarchy was computed by EL closure (sound, and complete for EL ontologies) because the full SROIQ tableau was intractable at this size."
+                title="Adjustments the reasoner made to classify this version. Input repairs work around non-conformant published source that horned-owl's strict reader cannot parse as-is (applied in-memory only — the stored ontology is unchanged). EL saturation means the hierarchy was computed by EL closure (sound, and complete for EL ontologies) because the full SROIQ tableau was intractable at this size. A partial result means the reasoner stopped before finishing, usually at its time limit: the inferred links shown are valid, but some are missing."
                 style={{
                   fontSize: 11,
                   background: 'rgba(230,160,30,0.14)',
@@ -600,6 +600,8 @@ function OntologyMeta({ iri, version, lang, ownerDisplayName, ownerOrcid, resolv
                 {Object.entries(version.reason_repairs)
                   .map(([k, n]) => (k === 'el_saturation'
                     ? 'classified via EL saturation'
+                    : k === 'partial'
+                    ? 'partial result (some inferred links missing)'
                     : `${n} ${repairLabel(k, n)}`))
                   .join(' · ')}
               </span>

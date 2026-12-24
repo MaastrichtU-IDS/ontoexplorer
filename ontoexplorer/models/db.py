@@ -278,7 +278,8 @@ class OntologyVersion(Base):
     # "injected_class_declarations": 13}. Written by reason_ontology from the
     # classification result's `repairs`; NULL = not yet reasoned on a build that
     # records repairs, {} = reasoned with nothing to repair. Surfaced on the
-    # version detail so curators can see the ontology was patched to reason.
+    # version detail so curators can see the ontology was patched to reason. Also
+    # holds run markers: "partial" (result is missing links), "el_saturation", ….
     reason_repairs: Mapped[dict | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
