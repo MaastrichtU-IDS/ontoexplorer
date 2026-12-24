@@ -602,6 +602,8 @@ function OntologyMeta({ iri, version, lang, ownerDisplayName, ownerOrcid, resolv
                     ? 'classified via EL saturation'
                     : k === 'partial'
                     ? 'partial result (some inferred links missing)'
+                    : k === 'all_unsatisfiable'
+                    ? 'every class is unsatisfiable (the ontology is probably inconsistent)'
                     : `${n} ${repairLabel(k, n)}`))
                   .join(' · ')}
               </span>
