@@ -17,7 +17,9 @@ def _parse_taxonomy(owx: str) -> tuple[dict[str, set[str]], list[str], bool]:
 
     Konclude writes equal classes as one n-ary EquivalentClasses axiom and attaches
     their parents to a single member. Unsatisfiable classes are the ones equivalent
-    to owl:Nothing; if owl:Thing is among them, the ontology is inconsistent.
+    to owl:Nothing; if owl:Thing is among them, the ontology is inconsistent. A class
+    equivalent to owl:Thing is a superclass of every class, which Konclude leaves
+    implicit.
     """
     import xml.etree.ElementTree as ET
     from collections import defaultdict
@@ -62,6 +64,13 @@ def _parse_taxonomy(owx: str) -> tuple[dict[str, set[str]], list[str], bool]:
             parents[member] = shared - {member, OWL_THING}
 
     inconsistent = OWL_THING in unsatisfiable
+    top = set().union(*(g for g in groups if OWL_THING in g)) - {OWL_THING}
+    if top and not inconsistent:
+        for axiom in root:
+            for cls in names(axiom):
+                if cls not in (OWL_THING, OWL_NOTHING):
+                    parents[cls] |= top - {cls}
+
     unsatisfiable -= {OWL_THING, OWL_NOTHING}
     for cls in unsatisfiable:
         parents.pop(cls, None)

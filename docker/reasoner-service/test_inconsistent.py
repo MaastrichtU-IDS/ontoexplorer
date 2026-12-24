@@ -42,6 +42,15 @@ def test_equivalent_classes_share_ancestors(attached_to):
     assert _transitive_superclasses(parents, set()) == {A: [B, C, D], B: [A, C, D], C: [D]}
 
 
+def test_class_equivalent_to_thing_is_above_every_class():
+    owx = _owx(("EquivalentClasses", OWL_THING, A, B), ("SubClassOf", C, OWL_THING),
+               ("SubClassOf", D, C), ("EquivalentClasses", OWL_NOTHING, "http://e/U"))
+    parents, unsat, inconsistent = _parse_taxonomy(owx)
+    assert (unsat, inconsistent) == (["http://e/U"], False)
+    assert _transitive_superclasses(parents, set()) == {
+        A: [B], B: [A], C: [A, B], D: [A, B, C]}
+
+
 def test_parse_abbreviated_iris():
     owx = (f'<Ontology xmlns="{OWL}"><Prefix name="owl" IRI="{OWL}"/><EquivalentClasses>'
            f'<Class abbreviatedIRI="owl:Nothing"/><Class IRI="{A}"/></EquivalentClasses></Ontology>')
