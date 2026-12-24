@@ -1,69 +1,156 @@
-# KM(--lenient) vs rustdl differential — catalogue oracle (FINAL, complete)
+# KM (`--lenient`) vs rustdl over the full catalogue
 
-Scope: **all 2,164** catalogue versions classified by **both** reasoners on the
-identical repaired asserted triples.
-rustdl params: per_pair 200ms, global 180–300s. km: `--lenient`, route auto.
-"Real divergence" = both reasoners returned **ok AND complete**, yet their named-class
-superclass closures differ (so neither incompleteness nor a crash explains it).
+> **Corrected 24 December 2026.** The first version of this report (20 December)
+> blamed rustdl for large "consistency blow-ups" and gave an agreement rate of
+> 90.0%. Both were wrong. The blow-ups came from how the two results were
+> compared, and most of the remaining differences came from OntoExplorer's
+> wrapper around rustdl. See [What changed](#what-changed).
 
-## Headline numbers (final, all 2,164)
-| | |
+## Scope
+
+All 2,164 catalogue versions were classified by both reasoners on the same
+repaired asserted triples (19 to 20 December 2026), using rustdl 0.4.44 and km
+2.1.0. The comparison covers named-class superclass links, inferred and asserted,
+excluding `owl:Thing`. It uses the versions where both reasoners returned a result
+marked complete.
+
+The 225 versions that differed were then rerun with the original reasoner versions
+and with rustdl 0.8.1 and km 2.1.1. Konclude 0.7.0 served as a third reasoner.
+
+## Headline numbers (rustdl 0.4.44, km 2.1.0)
+
+| | Versions | Share |
+|---|---|---|
+| Both returned a result | 1,999 | |
+| Both results complete | 1,916 | 100% |
+| **Reasoners agree** | **1,825** | **95.3%** |
+| of which reported identically | 1,690 | |
+| of which unsatisfiable classes only listed differently | 39 | |
+| of which links dropped by OntoExplorer's rustdl wrapper | 96 | |
+| **Reasoners disagree** | **88** | **4.6%** |
+| Not determined (km did not return a result when rerun) | 3 | 0.2% |
+
+| The 88 disagreements | Versions |
 |---|---|
-| Both classified ok | 1,999 |
-| Both ok **and complete** | 1,916 |
-| **Agree** (identical closure) | 1,724 — **90.0%** of both-complete |
-| **Real divergences** | **225** (11.7% of both-complete) |
-| Direction | 102 rustdl-only · 103 km-only · 20 both |
-| rustdl memory-blowup crashes | 11 |
-| km failed (error/crash/timeout) | 164 |
+| Different unsatisfiable classes, or a different verdict on consistency | 15 |
+| rustdl misses links | 13 |
+| km misses links only | 60 |
 
-The extreme-large tail (>250k triples) added **zero** new real divergences, as
-expected: on those, rustdl runs incomplete and km times out/errors, so neither
-produces a complete classification to compare.
+Three of the 13 versions where rustdl misses links also have links that km misses.
 
-Roughly balanced direction: neither reasoner is uniformly the "bigger" one.
+## Findings
 
-## rustdl findings, ranked (what to fix)
+### 1. The reported blow-ups were not errors
 
-### 1. Soundness/consistency blow-ups — TOP priority
-A handful of ontologies where one reasoner derives a **massive** set of
-subsumptions the other (complete) reasoner rejects — the signature of an
-**inconsistency detected by one side only** (inconsistent ⇒ everything subsumes
-everything):
-- **68,769 triples → 7,116,505 rustdl-only pairs, 0 km-only.** rustdl infers cross-namespace nonsense like `obo:IEV_0000522 ⊑ scai:PWDICT#ID3071`; km's closure is clean. rustdl is over-inferring near-universally — likely its trusted-consistency wedge called the ontology consistent when it is not.
-- **24,304 t → 1,474,902 rustdl-only**, **31,870 t → 175,443**, **95,612 t → 160,211** — same shape.
-- **Inverse (km blows up, rustdl sane):** 7,432 t → 258,882 **km-only** (thyroid_cancer_ontology). Here km derives the universal closure and rustdl stays bounded.
+An unsatisfiable class is a subclass of every class. rustdl's result listed all of
+those links, while km's listed the class once, as unsatisfiable. Counting links
+therefore made identical answers look very different:
 
-These are the most important: rustdl and km **disagree on consistency** for these ontologies. Each is a soundness-critical reproducer.
+| Ontology | Links only in rustdl's result | Unsatisfiable classes: rustdl, km, Konclude |
+|---|---|---|
+| `pts` | 7,116,505 | 1,350, 1,350, 1,350 |
+| `ncro` | 1,474,902 | 2,484, 2,484, 2,484 |
+| `fobi` | 175,443 | 148, 148, 148 |
+| `ontolurgences` | 160,211 | 16, 16, 16 |
 
-### 2. rustdl memory-blowup crashes — 11 ontologies (contained, recorded)
-rustdl's in-process saturation requested more memory than the cap and aborted
-(SIGABRT). Sizes: **882**, 1,708, 3,415, 4,887, 19,967, 33,390, 42,884, 43,986,
-112,711, 266,664, 393,365 triples. The **882-triple** case (requested 16 GiB) is
-a minimal reproducer of a rustdl memory explosion.
+In `ontolurgences`, 16 further links were dropped by the wrapper (finding 2).
+Leaving out classes that either reasoner finds unsatisfiable reduces the links found
+only by rustdl from 9,449,065 to 1,220 in the 222 versions that could be compared.
 
-### 3. Metamodeling (rdfs:Resource / rdfs:Class) — systematic, lower severity
-Of sampled rustdl-only pairs: 266 are `⊑ rdfs:Resource`, 54 `⊑ rdfs:Class`, 17
-`⊑ BFO upper`. rustdl asserts these metamodeling supers; km's DL semantics don't.
-A design decision, not necessarily a bug — but it accounts for a steady slice of
-disagreements and should be made deliberate.
+### 2. OntoExplorer's rustdl wrapper drops equivalent classes
 
-### 4. rustdl incompleteness (where km is complete and finds more)
-Most of the 103 km-only (rustdl complete) cases outside the blow-ups are small —
-km found real subsumptions rustdl missed. Since km is soundness-certified, these
-point at **rustdl under-inference** on specific constructs. ~986 sampled pairs are
-intra-ontology (not metamodeling) — defined-class / EL-closure gaps.
+`rustdl_backend.py` builds superclasses from `direct_subsumers`, which does not
+include classes equivalent to the one asked about. If A, B and C are equivalent,
+the links between them are lost unless they were asserted.
 
-## km-side limitations surfaced (affect coverage, not rustdl)
-- `km:ignored-annotations-warning` ×32 — `--lenient` prints a warning that
-  `km_backend`'s output parser treats as "declined". Fixable in km_backend.
-- `TimeoutExpired` ×29 (600 s) on large ontologies.
-- `ParseError rdf-xml ValidityError` ×14 — residual #347-type conversion failures
-  even after repairs.
-- `SyntaxError: Parser error at line N` ×~20 — km's OFN parser chokes on specific
-  lines (km parser bugs).
-- child crash/OOM ×10, MemoryError ×1.
+rustdl 0.8.1 itself returns 280,801 of the 281,209 links (99.9%) that appeared to be
+missing from its results. **This affects the inferred links that OntoExplorer
+stores**, and was still present in release 0.4.257.
 
-## Data location
-Postgres `km_rustdl_diff` (one row/version): statuses, counts, completeness flags,
-`rustdl_only_pairs`/`km_only_pairs`, 15-pair samples each side, repairs, timings.
+### 3. Links that rustdl misses
+
+Konclude derives all of the links that rustdl 0.8.1 misses: 408, in 10 versions.
+They are in `enanomapper` (2 versions), `uo`, `teo`, `sco-2`, `hasco`,
+`hhear_properties`, `untitled-ontology-26`, `mfmo` and `deliverycontext`.
+
+The original version, 0.4.44, missed 34,686 links in 14 versions. Of these, 30,282
+were in `thyroid_cancer_ontology` and 3,969 in `roo`; 0.8.1 finds both sets. The
+other 228,600 links that seemed to be missing from `thyroid_cancer_ontology` were
+dropped by the wrapper. The first report called this case a km blow-up, but
+Konclude derives every link that km found.
+
+### 4. Different verdicts on unsatisfiable classes and consistency
+
+Fifteen versions differed with the original reasoner versions:
+
+- **rustdl missed something that Konclude confirms (10):** `npo`, `gprov`,
+  `sulo-pizza`, `media`, `ns-8`, `ebo-environmental-biorafinery-ontology`, `ssso`,
+  `roo`, `ocre`, `nyon`. rustdl 0.8.1 resolves the last three. In the first five,
+  km and Konclude find the ontology inconsistent and rustdl 0.8.1 does not.
+- **km missed something that Konclude confirms (4):** `owl-4`, `hht`, `algorithms`
+  and `0-1-10`. km 2.1.1 still misses all four. For `0-1-10`, rustdl has moved the
+  wrong way: 0.4.44 found the ontology inconsistent, as Konclude does, but 0.8.1
+  does not. The cause has not been traced.
+- **Only km (1):** `chemrof` has one class that km finds unsatisfiable. Konclude does
+  not, but rustdl 0.8.1 now does.
+
+rustdl 0.8.1 also finds `sri` and `adicap` inconsistent, while km and Konclude do
+not. Reducing each to a minimal set of axioms shows that rustdl is right. `sri` uses
+`level` as both a dimension and a measure, which the RDF Data Cube vocabulary
+declares disjoint. `adicap` has a string value where SHACL requires `xsd:anyURI`.
+
+### 5. Links that km misses
+
+With the current versions, km misses 1,145 links in 62 versions, of which Konclude
+derives 1,028. Most (907) have an RDF, RDFS or OWL built-in class such as
+`rdfs:Resource` as the superclass. The first report described these as a rustdl
+design choice, but Konclude derives most of them too.
+
+### 6. rustdl crashes under a memory cap
+
+Eleven versions crashed with rustdl 0.4.44. The rustdl maintainers traced the
+882-triple case (`pghdprovo`) to setting up the thread pool under an address-space
+limit, not to memory use during reasoning. In a rerun with a 7 GiB limit, rustdl
+0.8.1 completed 8 of the 11. Two (`urn-uuid-0401a746-814a...` with 4,887 triples, and
+`sto-2`) did not crash but had not finished after 95 seconds. `obo-omit` (393,365
+triples) still aborted.
+
+## km failures
+
+km failed on 164 versions in the first run. These were not rechecked:
+
+- 32 where `km_backend` read a warning about ignored annotations as a refusal
+- 29 timeouts at 600 seconds, on large ontologies
+- 14 RDF/XML validity errors that remained after the repairs
+- about 20 syntax errors from km's functional-syntax parser
+- 10 crashes or out-of-memory failures, and 1 memory error
+
+## How to read these results
+
+- **Konclude and km are not fully independent.** OntoExplorer converts the input
+  for both in the same way, and that conversion can lose axioms, as `sri` and
+  `adicap` suggest. A link that one of them derives is good evidence. A link that it
+  does not derive is not evidence against it.
+- **Agreement was not fully rechecked.** Of the 1,691 versions that first appeared
+  to agree, 1,679 were rerun with the original versions, which revealed one hidden
+  disagreement (`ns-8`). Two of them came back incomplete. The 12 versions with more
+  than 300,000 triples were not rerun. All 14 are counted as agreeing.
+- **Current versions were only run on the 225 differing versions and `ns-8`**, so
+  there is no catalogue-wide agreement rate for rustdl 0.8.1 and km 2.1.1.
+
+## What changed
+
+| First report | Correction |
+|---|---|
+| 90.0% agreement (1,724 of 1,916) | The 1,724 included 33 incomplete results. By that method the rate was 88.3% (1,691). Comparing the reasoners' actual answers gives 95.3%. |
+| 225 real divergences | 88 |
+| rustdl over-infers in `pts` and similar ontologies | Both reasoners agree |
+| km blows up on `thyroid_cancer_ontology` | km is right; most links were lost in the wrapper |
+| 11 rustdl memory blow-ups | At least the smallest was a thread-pool failure; 8 of 11 now complete |
+| Built-in superclasses are a rustdl design choice | Konclude derives most of them too |
+
+## Data
+
+The Postgres table `km_rustdl_diff` holds the first run, one row per version. Its
+`km_only_pairs` and `rustdl_only_pairs` columns include both effects described in
+findings 1 and 2, so they should not be read as reasoner errors.
