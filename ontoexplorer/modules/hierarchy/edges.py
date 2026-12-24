@@ -559,6 +559,44 @@ async def warm_root_cache_sql(
 _OWL_NOTHING = "http://www.w3.org/2002/07/owl#Nothing"
 
 
+class InferredParents:
+    """Direct parents of a class in a classification.
+
+    Equivalent classes are each other's superclasses, so "drop a parent that is an
+    ancestor of another parent" would drop all of them and leave their children
+    without a parent. They count as one position in the hierarchy instead: none
+    hides another, and none is a parent of another unless that link was asserted.
+    """
+
+    def __init__(self, direct_superclasses: dict[str, list[str]],
+                 superclasses: dict[str, list[str]]):
+        self._direct = direct_superclasses
+        self._all = superclasses
+        self._sets: dict[str, frozenset[str]] = {}
+
+    def _inferred(self, cls: str) -> frozenset[str]:
+        found = self._sets.get(cls)
+        if found is None:
+            found = self._sets[cls] = frozenset(self._all.get(cls, ()))
+        return found
+
+    def is_below(self, cls: str, other: str) -> bool:
+        """`other` is a superclass of `cls`, asserted or inferred."""
+        return other in self._inferred(cls) or other in self._direct.get(cls, ())
+
+    def nearest(self, candidates) -> list[str]:
+        """Drop each candidate that is strictly above another one."""
+        return [p for p in candidates
+                if not any(p in self._inferred(q) and not self.is_below(p, q)
+                           for q in candidates if q != p)]
+
+    def of(self, cls: str) -> list[str]:
+        if cls in self._direct:
+            return [p for p in self._direct[cls] if p != _OWL_THING]
+        return self.nearest([p for p in self._all.get(cls, [])
+                             if p != _OWL_THING and not self.is_below(p, cls)])
+
+
 def reduce_direct_inferred(
     direct_superclasses: dict[str, list[str]],
     superclasses: dict[str, list[str]],
@@ -603,9 +641,7 @@ def reduce_direct_inferred(
     edges: list[tuple[str, str, str]] = []
     roots: set[str] = set()
 
-    def _reduce_nearest(cands: set[str]) -> list[str]:
-        # Drop any candidate that is a (transitive) ancestor of another.
-        return [p for p in cands if not any(p in superclasses.get(q, []) for q in cands if q != p)]
+    inferred_parents = InferredParents(direct_superclasses, superclasses)
 
     for cls in sorted(all_classes):
         if cls == _OWL_NOTHING:
@@ -613,15 +649,7 @@ def reduce_direct_inferred(
         # External, reference-only classes are not navigable tree nodes.
         if declared_classes is not None and cls not in declared_classes:
             continue
-        if cls in direct_superclasses:
-            parents = [p for p in direct_superclasses[cls] if p != _OWL_THING]
-        else:
-            raw = [p for p in superclasses.get(cls, []) if p != _OWL_THING]
-            # Keep only parents that are not an ancestor of another parent.
-            parents = [
-                p for p in raw
-                if not any(p in superclasses.get(q, []) for q in raw if q != p)
-            ]
+        parents = inferred_parents.of(cls)
 
         if declared_classes is not None:
             # Keep declared parents; bypass each external parent by lifting to
@@ -639,8 +667,9 @@ def reduce_direct_inferred(
                     lifted.update(
                         a for a in superclasses.get(p, [])
                         if a != _OWL_THING and a != cls and a in declared_classes
+                        and not inferred_parents.is_below(a, cls)
                     )
-            parents = _reduce_nearest(lifted)
+            parents = inferred_parents.nearest(lifted)
 
         if cls in unsat and _OWL_NOTHING not in parents:
             parents.append(_OWL_NOTHING)

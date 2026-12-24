@@ -236,11 +236,18 @@ class RustdlBackend:
                 _state[node] = 2
             return _closure[start]
 
+        # direct_subsumers(c) leaves out the classes equivalent to c, so add them.
+        # Not for unsatisfiable classes, which are all equivalent to each other.
+        unsatisfiable = set(cls.unsatisfiable)
+
         superclasses: dict[str, list[str]] = {}
         for c in classes:
             if _state.get(c, 0) != 2:
                 _ancestors(c)
-            inferred = [s for s in _closure[c] if s != c and s != OWL_THING and (c, s) not in asserted]
+            ancestors = _closure[c]
+            if c not in unsatisfiable:
+                ancestors = ancestors.union(cls.equivalent_classes(c))
+            inferred = [s for s in ancestors if s != c and s != OWL_THING and (c, s) not in asserted]
             if inferred:
                 superclasses[c] = inferred
 

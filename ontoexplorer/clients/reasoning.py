@@ -225,6 +225,10 @@ def _oxi_related(ontology_id: str, version_id: str, class_iri: str,
     across the whole fleet (that was ~40× slower). direct=False returns the full
     transitive set; direct=True only the immediate neighbours (a FILTER NOT EXISTS
     anti-join over the same union). owl:Thing and the class itself are excluded.
+
+    Equivalent classes are each other's superclasses. For direct=True they share one
+    position: they do not hide each other, and class_iri's own equivalents are left
+    out unless that link was asserted.
     """
     from ontoexplorer.clients.oxigraph import sparql_query, graph_iri
     import pyoxigraph
@@ -244,11 +248,17 @@ def _oxi_related(ontology_id: str, version_id: str, class_iri: str,
     else:
         if want_subclasses:
             s1, s2 = f"?x <{sub}> ?mid", f"?mid <{sub}> <{class_iri}>"
+            r1, r2 = f"?mid <{sub}> ?x", f"<{class_iri}> <{sub}> ?mid"
+            back = f"<{class_iri}> <{sub}> ?x"
         else:
             s1, s2 = f"<{class_iri}> <{sub}> ?mid", f"?mid <{sub}> ?x"
+            r1, r2 = f"?mid <{sub}> <{class_iri}>", f"?x <{sub}> ?mid"
+            back = f"?x <{sub}> <{class_iri}>"
         q = (f"SELECT DISTINCT ?x WHERE {{ {over_version(main)} {excl} "
              f"FILTER NOT EXISTS {{ {over_version(s1)} {over_version(s2)} "
-             f"FILTER(?mid != <{class_iri}> && ?mid != ?x && ?mid != <{_OWL_THING_IRI}>) }} }}")
+             f"FILTER(?mid != <{class_iri}> && ?mid != ?x && ?mid != <{_OWL_THING_IRI}>) "
+             f"FILTER NOT EXISTS {over_version(r1)} FILTER NOT EXISTS {over_version(r2)} }} "
+             f"FILTER(EXISTS {{ GRAPH <{ga}> {{ {main} }} }} || NOT EXISTS {over_version(back)}) }}")
     out: list[str] = []
     for sol in sparql_query(q):
         x = sol["x"]

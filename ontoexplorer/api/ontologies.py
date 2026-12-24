@@ -4154,6 +4154,8 @@ async def inferred_children(
         {row.iri for row in _ei_rows if row.deprecated} if hide_obsolete else set())
     _detail_map = {row.iri: _adapt_ei(row) for row in _ei_rows}
 
+    from ontoexplorer.modules.hierarchy.edges import InferredParents
+
     def _compute() -> dict:
         elk_direct: dict[str, list[str]] = classification.get("direct_superclasses", {})
         elk_all:    dict[str, list[str]] = classification.get("superclasses", {})
@@ -4165,15 +4167,11 @@ async def inferred_children(
         # owl:Thing is filtered (it's the universal root; every class trivially
         # subclasses it — noise). owl:Nothing is KEPT as a navigable parent so
         # unsatisfiable classes appear under it (Protégé-style "broken corner").
-        _excluded = {_OWL_THING}
+
+        inferred_parents = InferredParents(elk_direct, elk_all)
 
         def _direct_parents(c: str) -> list[str]:
-            if c in elk_direct:
-                parents = [p for p in elk_direct[c] if p not in _excluded]
-            else:
-                raw = [p for p in elk_all.get(c, []) if p not in _excluded]
-                parents = [p for p in raw
-                           if not any(p in elk_all.get(q, []) for q in raw if q != p)]
+            parents = inferred_parents.of(c)
             # If ELK marked this class as unsatisfiable, include owl:Nothing as
             # a direct parent — Protégé convention.
             if c in unsat_iris and _OWL_NOTHING not in parents:
