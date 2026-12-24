@@ -9,6 +9,12 @@ it to functional syntax and run `km classify`, which emits JSON:
      "unsatisfiable": [iri, ...],
      "dropped": int}                              # axioms dropped as out-of-fragment
 
+km runs strict first. If it rejects the input as not OWL 2 DL (for example a
+data literal outside its datatype's lexical space), the backend retries once
+with `--lenient` and records that in `repairs` (``km_lenient_rewrites``, plus
+``km_lenient_ignored_axioms`` and an incomplete result when km ignored logical
+axioms).
+
 Unlike Konclude, `subsumptions` is already the transitive closure of named
 subsumptions (like whelk/rustdl), so no closure reconstruction is needed.
 Classify + consistency only; km has soundness certificates, not user-facing
@@ -60,24 +66,20 @@ def prepare_ofn_for_km(ntriples: str):
     # OWL/XML fed to km so disjointness-dependent inferences survive.
     import disjoint_fix
     owx = disjoint_fix.owl_xml_with_disjointness(owx, store)
-    # Feed km only the logical content: drop the ontology/version IRI (km
-    # mangles IRIs that start with it) and all annotations (km >= v1.4.4
-    # rejects reserved annotation properties and non-OWL-2 literal types),
-    # drop declarations of built-in IRIs such as xsd:date (km >= v1.4.4
-    # rejects them), and declare used-but-undeclared entities (km >= v1.4.4
-    # requires it), and expand prefixed names so km reports full IRIs (km
-    # #8). All are lossless for classification. See km_owx_fix. Dropping the
-    # annotations also covers horned-owl reading owl:versionIRI as a header
-    # annotation when it precedes the owl:Ontology type triple
-    # (phillord/horned-owl#382).
+    # Feed km only the logical content: drop all annotations (km rejects
+    # reserved annotation properties and non-OWL-2 literal types such as
+    # xsd:date), drop declarations of built-in IRIs such as xsd:date (km
+    # rejects them), and declare used-but-undeclared entities (km requires
+    # it). All are lossless for classification, and all are still needed with
+    # km v2.1.1. See km_owx_fix. Dropping the annotations also covers
+    # horned-owl reading owl:versionIRI as a header annotation when it
+    # precedes the owl:Ontology type triple (phillord/horned-owl#382).
     import km_owx_fix
     owx, _injected = km_owx_fix.prepare_owx_for_km(owx)
-    # Hand km functional syntax, not OWL/XML. With --route auto, km (v1.6.5
-    # and still v1.7.0) sends OWL/XML containing DL-safe rules to its slow
-    # ht_rules route, while the same content in functional syntax takes the
-    # ground-rule path: IAO took 1,320 s as OWL/XML and 0.3 s as functional
-    # syntax on v1.7.0 (km #7). With no prefixes left, horned-owl writes every
-    # IRI in full.
+    # Hand km functional syntax: `km ofn`, which the /incremental sessions
+    # run on this output, reads functional syntax only. (km v2.1.1 answers
+    # the same on OWL/XML at the same speed; the old OWL/XML slow route,
+    # km #7, is gone.)
     ofn = pyhornedowl.open_ontology_from_string(
         owx, serialization="owx").save_to_string(serialization="ofn")
     repairs: dict = {}
@@ -114,7 +116,7 @@ class KmBackend:
     def classify_ntriples(
         self, ntriples: str, version_id: str, params: dict | None = None
     ) -> ClassificationResult:
-        import json, time, tempfile, subprocess, os, logging, shutil as _sh
+        import json, re, time, tempfile, subprocess, os, logging, shutil as _sh
         from collections import defaultdict
         from datetime import datetime, timezone
         import pyoxigraph
@@ -128,14 +130,28 @@ class KmBackend:
 
         tmp = tempfile.mkdtemp()
         in_ofn = os.path.join(tmp, "in.ofn")
+        # --iris full: report every entity by its full IRI even if the input
+        # ever abbreviates names with Prefix declarations (km #8).
+        cmd = [os.getenv("KM_BIN", "km"), "classify", "--route", route,
+               "--format", "functional", "--iris", "full"]
+        lenient = False
         try:
             with open(in_ofn, "w") as fh:
                 fh.write(ofn)
-            proc = subprocess.run(
-                [os.getenv("KM_BIN", "km"), "classify", "--route", route,
-                 "--format", "functional", in_ofn],
-                capture_output=True, text=True, timeout=600,
-            )
+            proc = subprocess.run(cmd + [in_ofn], capture_output=True, text=True,
+                                  timeout=600)
+            # Strict first. If km rejects the input as not OWL 2 DL (exit 2,
+            # with its hint to use --lenient), retry once with --lenient, which
+            # ignores the non-DL parts with a warning and classifies the rest.
+            # The result says so in `repairs` (and is marked incomplete when
+            # logical axioms were ignored), so curators can see it.
+            if proc.returncode == 2 and "--lenient" in proc.stderr:
+                logging.getLogger("reasoner-service").info(
+                    "km_lenient_retry version_id=%s reason=%s",
+                    version_id, proc.stderr.strip().splitlines()[0][:300])
+                lenient = True
+                proc = subprocess.run(cmd + ["--lenient", in_ofn], capture_output=True,
+                                      text=True, timeout=600)
         finally:
             _sh.rmtree(tmp, ignore_errors=True)
 
@@ -149,6 +165,20 @@ class KmBackend:
                 f"km classify failed (exit {proc.returncode}): {proc.stderr.strip()}")
 
         result = json.loads(proc.stdout)
+        complete = True
+        if lenient:
+            # km lists each lenient rewrite, e.g. "ignored 3 axiom(s) outside
+            # OWL 2 DL: ...", "accepted 1 unknown datatype occurrence(s) as free".
+            # An ignored axiom can hide entailments; the rest change no answer.
+            rewrites = [str(w) for w in result.get("lenient") or []]
+            repairs["km_lenient_rewrites"] = max(len(rewrites), 1)
+            ignored = sum(int(m.group(1)) for w in rewrites
+                          for m in [re.match(r"ignored (\d+) axiom\(s\)", w)] if m)
+            if ignored:
+                repairs["km_lenient_ignored_axioms"] = ignored
+                complete = False
+            logging.getLogger("reasoner-service").warning(
+                "km_lenient version_id=%s rewrites=%s", version_id, rewrites)
 
         # Asserted subClassOf / equivalentClass from the input (to exclude from
         # the inferred `superclasses` and to fill `direct_superclasses` — mirrors
@@ -226,6 +256,7 @@ class KmBackend:
             proof_traces={},
             duration_ms=round((time.monotonic() - t0) * 1000, 1),
             repairs=repairs,
+            complete=complete,
             inconsistent=result.get("consistent") is False,
         )
 

@@ -1,55 +1,43 @@
 """Prepare the OWL/XML fed to km so km reads exactly the logical content.
 
-Five km input problems, all fixed losslessly on the OWL/XML that horned-owl
-produces (after the disjointness fix), before ``km classify`` sees it (the
-backend then converts the result to functional syntax, see km_backend):
+Three km input checks (km >= v1.4.4, still in v2.1.1) reject content that is
+common in published ontologies but has no logical meaning. Each is fixed
+losslessly on the OWL/XML that horned-owl produces (after the disjointness
+fix), before ``km classify`` sees it (the backend then converts the result to
+functional syntax, see km_backend):
 
-1. **IRIs mangled against the ontology IRI (silent in km v1.3.0).** km shortens
-   any IRI that starts with the ontology IRI. For Pizza (ontology IRI
-   ``http://www.co-ode.org/ontologies/pizza``, classes
-   ``.../pizza/pizza.owl#X``) km v1.3.0 returned every inferred subsumption with
-   IRIs like ``/pizza.owl#American``; km v1.5.3 instead fails to re-parse its own
-   output (``Ontology( /2.0.0``). Fix: drop ``ontologyIRI``, ``versionIRI`` and
-   ``xml:base`` from the root element. They name the document and carry no
-   logical meaning; horned-owl already writes every IRI in full.
-
-2. **Annotations rejected by km's strict input checks (km >= v1.4.4).** km now
-   refuses annotation content that is common in published ontologies: an
-   ontology annotation using the reserved ``owl:versionIRI`` property (which
-   horned-owl emits), or literals typed with non-OWL-2 datatypes such as
+1. **Annotations.** km refuses annotation content such as an ontology
+   annotation using the reserved ``owl:versionIRI`` property (which horned-owl
+   emits when ``owl:versionIRI`` precedes the ``owl:Ontology`` type triple,
+   phillord/horned-owl#382), or literals typed with non-OWL-2 datatypes such as
    ``xsd:date`` (ubiquitous in OBO metadata). Fix: remove all annotations
    (ontology header annotations, annotation assertions, annotation property
    axioms, and annotations nested in axioms). Annotations have no logical
    meaning in OWL 2, so classification and consistency are unchanged.
 
-3. **Declarations of built-in IRIs rejected (km >= v1.4.4).** OWL API writes
+2. **Declarations of built-in IRIs.** OWL API writes
    ``xsd:date rdf:type rdfs:Datatype`` whenever annotations use ``xsd:date``
    literals (IAO and many OBO ontologies), and km refuses declaring a reserved
    IRI. Fix: drop every declaration of an owl:/rdf:/rdfs:/xsd: IRI. Built-ins
    need no declaration, and dropping one never hides a genuine misuse: an
    ``xsd:date`` used in a logical axiom is still rejected there by km.
 
-4. **Undeclared entities rejected (km >= v1.4.4).** km refuses any entity used
-   without a matching declaration, and horned-owl emits no declarations for
-   undeclared entities (very common, e.g. classes that appear only in axioms).
-   Fix: add a ``<Declaration>`` for every (kind, IRI) that is used but not
-   declared. Declarations carry no logical meaning either.
+3. **Undeclared entities.** km refuses any entity used without a matching
+   declaration, and horned-owl emits no declarations for undeclared entities
+   (very common, e.g. classes that appear only in axioms). Fix: add a
+   ``<Declaration>`` for every (kind, IRI) that is used but not declared.
+   Declarations carry no logical meaning either.
 
-5. **Prefixed names echoed back (km #8).** When the input abbreviates IRIs
-   (OWL/XML ``<Prefix>`` + ``abbreviatedIRI``, or functional-syntax
-   ``Prefix(...)``), km reports results as ``ex:A`` rather than full IRIs, and
-   horned-owl's functional-syntax writer abbreviates every IRI it has a prefix
-   for. The pipeline emits no prefixes today; this guards against that
-   changing, which would otherwise turn every result IRI into a prefixed name
-   without any error. Fix: expand ``abbreviatedIRI`` to ``IRI`` and drop the
-   ``<Prefix>`` elements, so the input, and therefore km's output, uses full
-   IRIs only.
-
-Scope of (4) mirrors km's own check: individuals are not declared (km does not
+Scope of (3) mirrors km's own check: individuals are not declared (km does not
 require it); built-in owl:/rdf:/rdfs:/xsd: IRIs are implicitly declared; an IRI
 used with incompatible kinds (e.g. ObjectProperty and DataProperty) gets both
 declarations so km reports the genuine "incompatible entity types" error, which
-is a real OWL 2 DL violation this module deliberately does not paper over.
+is a real OWL 2 DL violation this module deliberately does not paper over (the
+backend's ``--lenient`` retry handles it, and reports that it did).
+
+Two earlier fixes are gone. km v2.1.1 no longer mangles IRIs that start with
+the ontology IRI (km #6), so the header IRIs stay. And the backend asks km for
+full IRIs with ``--iris full`` instead of expanding prefixed names here (km #8).
 """
 from __future__ import annotations
 
@@ -57,11 +45,8 @@ _OWL = "http://www.w3.org/2002/07/owl#"
 _RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 _RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 _XSD = "http://www.w3.org/2001/XMLSchema#"
-_XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 
 _BUILTIN_NS = (_OWL, _RDF, _RDFS, _XSD)
-_STANDARD_PREFIXES = {"owl": _OWL, "rdf": _RDF, "rdfs": _RDFS, "xsd": _XSD,
-                      "xml": "http://www.w3.org/XML/1998/namespace"}
 
 # OWL/XML entity element names km requires a declaration for (NamedIndividual
 # is deliberately absent, matching km).
@@ -72,8 +57,6 @@ _ANNOTATION_ELEMENTS = (
     "Annotation", "AnnotationAssertion", "SubAnnotationPropertyOf",
     "AnnotationPropertyDomain", "AnnotationPropertyRange",
 )
-
-_HEADER_ATTRS = ("ontologyIRI", "versionIRI", _XML_BASE)
 
 
 def _local(tag: str) -> str:
@@ -96,11 +79,9 @@ def _prefixes(root) -> dict[str, str]:
     return {p.get("name", ""): p.get("IRI", "") for p in root if _local(p.tag) == "Prefix"}
 
 
-def strip_header_and_annotations(root) -> int:
-    """Remove the root's naming attributes and every annotation element, in place.
-    Returns the number of annotation elements removed."""
-    for attr in _HEADER_ATTRS:
-        root.attrib.pop(attr, None)
+def strip_annotations(root) -> int:
+    """Remove every annotation element under ``root``, in place. Returns the
+    number removed."""
     removed = 0
 
     def prune(elem) -> None:
@@ -114,25 +95,6 @@ def strip_header_and_annotations(root) -> int:
 
     prune(root)
     return removed
-
-
-def expand_prefixes(root) -> int:
-    """Rewrite every ``abbreviatedIRI`` as a full ``IRI`` and remove the root's
-    ``<Prefix>`` elements, in place. Returns the number of IRIs expanded.
-    The OWL 2 standard prefixes are available without a declaration. An
-    abbreviation with an unknown prefix is left as is for km to report."""
-    prefixes = {**_STANDARD_PREFIXES, **_prefixes(root)}
-    expanded = 0
-    for elem in root.iter():
-        if elem.get("abbreviatedIRI") is not None:
-            iri = _resolve(elem, prefixes)
-            if iri is not None:
-                del elem.attrib["abbreviatedIRI"]
-                elem.set("IRI", iri)
-                expanded += 1
-    for p in [e for e in root if _local(e.tag) == "Prefix"]:
-        root.remove(p)
-    return expanded
 
 
 def drop_builtin_declarations(root) -> int:
@@ -172,7 +134,7 @@ def undeclared_entities(root) -> list[tuple[str, str]]:
 def prepare_owx_for_km(owx: str) -> tuple[str, list[tuple[str, str]]]:
     """Return ``(owx_for_km, injected_declarations)``.
 
-    Applies (1)-(5) from the module docstring. If ``owx`` is not well-formed XML
+    Applies (1)-(3) from the module docstring. If ``owx`` is not well-formed XML
     it is returned untouched (with nothing injected) so km reports the real
     problem. Safe to call unconditionally.
     """
@@ -185,8 +147,7 @@ def prepare_owx_for_km(owx: str) -> tuple[str, list[tuple[str, str]]]:
     if _local(root.tag) != "Ontology":
         return owx, []
 
-    strip_header_and_annotations(root)
-    expand_prefixes(root)
+    strip_annotations(root)
     drop_builtin_declarations(root)
     missing = undeclared_entities(root)
     if missing:
