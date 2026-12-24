@@ -7,6 +7,66 @@ from classifier import ClassificationResult
 
 _KONCLUDE_BIN = shutil.which("Konclude")
 
+OWL_THING = "http://www.w3.org/2002/07/owl#Thing"
+OWL_NOTHING = "http://www.w3.org/2002/07/owl#Nothing"
+
+
+def _parse_taxonomy(owx: str) -> tuple[dict[str, set[str]], list[str], bool]:
+    """Read Konclude's OWL/XML output: (child -> direct parents, unsatisfiable
+    classes, inconsistent).
+
+    Konclude writes equal classes as one n-ary EquivalentClasses axiom and attaches
+    their parents to a single member. Unsatisfiable classes are the ones equivalent
+    to owl:Nothing; if owl:Thing is among them, the ontology is inconsistent.
+    """
+    import xml.etree.ElementTree as ET
+    from collections import defaultdict
+
+    ns = "{http://www.w3.org/2002/07/owl#}"
+    root = ET.fromstring(owx)
+    prefixes = {p.get("name", ""): p.get("IRI", "") for p in root.iter(ns + "Prefix")}
+
+    def names(axiom) -> list[str]:
+        out = []
+        for c in axiom.findall(ns + "Class"):
+            iri = c.get("IRI")
+            if iri is None:
+                prefix, _, local = c.get("abbreviatedIRI", "").partition(":")
+                iri = prefixes.get(prefix, "") + local
+            out.append(iri)
+        return out
+
+    parents: dict[str, set[str]] = defaultdict(set)
+    unsatisfiable: set[str] = set()
+    for axiom in root.findall(ns + "SubClassOf"):
+        pair = names(axiom)
+        if len(pair) != 2:
+            continue
+        sub, sup = pair
+        if sup == OWL_NOTHING:
+            unsatisfiable.add(sub)
+        elif sub not in (sup, OWL_NOTHING) and sup != OWL_THING:
+            parents[sub].add(sup)
+
+    groups = [set(names(a)) for a in root.findall(ns + "EquivalentClasses")]
+    for group in groups:
+        if OWL_NOTHING in group:
+            unsatisfiable |= group
+    for group in groups:
+        if group & unsatisfiable:
+            continue
+        # Give every member all the parents plus the other members, so the closure
+        # does not depend on which member Konclude attached the parents to.
+        shared = set().union(*(parents.get(m, set()) for m in group)) | group
+        for member in group - {OWL_THING}:
+            parents[member] = shared - {member, OWL_THING}
+
+    inconsistent = OWL_THING in unsatisfiable
+    unsatisfiable -= {OWL_THING, OWL_NOTHING}
+    for cls in unsatisfiable:
+        parents.pop(cls, None)
+    return parents, sorted(unsatisfiable), inconsistent
+
 
 def _transitive_superclasses(
     parents: dict[str, set[str]], asserted: set[tuple[str, str]]
@@ -87,11 +147,7 @@ class KoncludeBackend:
         from datetime import datetime, timezone
         import pyoxigraph
         import pyhornedowl
-        import rdflib
 
-        OWL_THING = "http://www.w3.org/2002/07/owl#Thing"
-        OWL_NOTHING = "http://www.w3.org/2002/07/owl#Nothing"
-        RDFS_SUB = rdflib.RDFS.subClassOf
         t0 = time.monotonic()
 
         # NT -> RDF/XML -> OWL/XML (Konclude reads OWL/XML).
@@ -118,11 +174,8 @@ class KoncludeBackend:
                             "classification", "-w", "AUTO", "-i", in_owx, "-o", out_owx],
                            check=True, capture_output=True, timeout=600)
 
-            # Parse Konclude's inferred output (OWL/XML) back into an rdflib graph.
-            inferred = pyhornedowl.open_ontology_from_file(out_owx)
-            inferred_rdf = inferred.save_to_string(serialization="rdf")
-            g = rdflib.Graph()
-            g.parse(io.StringIO(inferred_rdf), format="xml")
+            with open(out_owx, encoding="utf-8") as fh:
+                parents, unsatisfiable, inconsistent = _parse_taxonomy(fh.read())
         finally:
             _sh.rmtree(tmp, ignore_errors=True)
 
@@ -130,7 +183,7 @@ class KoncludeBackend:
         classes: set[str] = set()
 
         # Collect asserted subClassOf from the input store.
-        RDFS_SUB_NN = pyoxigraph.NamedNode(str(RDFS_SUB))
+        RDFS_SUB_NN = pyoxigraph.NamedNode("http://www.w3.org/2000/01/rdf-schema#subClassOf")
         OWL_EQUIV = pyoxigraph.NamedNode("http://www.w3.org/2002/07/owl#equivalentClass")
         direct_sup: dict[str, list[str]] = defaultdict(list)
         for q in store.quads_for_pattern(None, RDFS_SUB_NN, None, None):
@@ -153,24 +206,7 @@ class KoncludeBackend:
                     if o not in direct_sup[s]:
                         direct_sup[s].append(o)
 
-        # Konclude's classification output only carries direct (told +
-        # direct-inferred) subClassOf edges, not the full transitive
-        # closure — build the direct child->parents map here and derive
-        # `superclasses` as its transitive closure below.
-        parents: dict[str, set[str]] = defaultdict(set)
-        unsatisfiable: list[str] = []
-        for s, _, o in g.triples((None, RDFS_SUB, None)):
-            if not (isinstance(s, rdflib.URIRef) and isinstance(o, rdflib.URIRef)):
-                continue
-            su, ob = str(s), str(o)
-            if ob == OWL_NOTHING and su != OWL_NOTHING:
-                if su not in unsatisfiable:
-                    unsatisfiable.append(su)
-                continue
-            if su == ob or su == OWL_NOTHING or ob == OWL_THING:
-                continue
-            parents[su].add(ob)
-
+        # Konclude's output only carries direct edges, not the full transitive closure.
         superclasses = _transitive_superclasses(parents, asserted)
 
         subclasses: dict[str, list[str]] = defaultdict(list)
@@ -194,6 +230,7 @@ class KoncludeBackend:
             unsatisfiable=unsatisfiable,
             proof_traces={},
             duration_ms=round((time.monotonic() - t0) * 1000, 1),
+            inconsistent=inconsistent,
         )
 
     def justify(self, ntriples, sub, sup, max_justifications, version_id=None):

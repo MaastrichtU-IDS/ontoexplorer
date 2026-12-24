@@ -412,7 +412,10 @@ def get_consistency(version_id: str, reasoner: str = Query(default_reasoner())):
     result = _load_or_404(version_id, reasoner)
     return {
         "version_id": version_id,
-        "consistent": len(result.unsatisfiable) == 0,
+        # Results cached before `inconsistent` existed: infer it from every class
+        # being unsatisfiable.
+        "consistent": not (result.inconsistent or
+                           0 < result.class_count <= len(result.unsatisfiable)),
         "unsatisfiable_classes": result.unsatisfiable,
         "unsatisfiable_count": len(result.unsatisfiable),
     }

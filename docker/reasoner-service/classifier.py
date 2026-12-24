@@ -33,3 +33,6 @@ class ClassificationResult:
     # it to reject a silently-incomplete hierarchy. Defaults True so other backends
     # (konclude/km) and older cached results are treated as complete.
     complete: bool = True
+    # The ontology has no model, so everything is entailed. Not the same as having
+    # unsatisfiable classes, which a consistent ontology can have too.
+    inconsistent: bool = False
