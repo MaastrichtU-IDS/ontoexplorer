@@ -1259,6 +1259,13 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
         log.warning("reasoning_partial_result", version_id=version_id,
                     reasoner=version.reasoner)
         version.reason_repairs = {**version.reason_repairs, "partial": 1}
+    # Every class unsatisfiable: almost always an inconsistent ontology. There are no
+    # useful links to store, so say why instead of reporting a silent success.
+    unsatisfiable = set(classification.get("unsatisfiable") or ())
+    if unsatisfiable and len(unsatisfiable) >= classification.get("class_count", float("inf")):
+        log.warning("reasoning_all_unsatisfiable", version_id=version_id,
+                    reasoner=version.reasoner, classes=len(unsatisfiable))
+        version.reason_repairs = {**version.reason_repairs, "all_unsatisfiable": 1}
 
     # Build inferred N-Triples from superclasses index
     inferred_nt_lines = []
@@ -1289,6 +1296,10 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
                 "application/n-triples",
                 to_graph=inferred_named,
             )
+    else:
+        # Nothing inferred this time: drop the links left by an earlier run.
+        from ontoexplorer.clients.oxigraph import delete_graph
+        delete_graph(ontology_id, version_id, inferred=True)
 
     # Materialise the inferred hierarchy for the navigation tree. Deriving it
     # per request meant fetching and parsing the whole classification (12 s on
