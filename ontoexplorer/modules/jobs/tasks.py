@@ -1238,6 +1238,12 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
         log.warning("reasoning_partial_result", version_id=version_id,
                     reasoner=version.reasoner)
         version.reason_repairs = {**version.reason_repairs, "partial": 1}
+    # The reasoner gave up on the consistency check. The links are still valid, but the
+    # ontology may be inconsistent. `complete` does not cover this.
+    if classification.get("consistency_undetermined"):
+        log.warning("reasoning_consistency_undetermined", version_id=version_id,
+                    reasoner=version.reasoner)
+        version.reason_repairs = {**version.reason_repairs, "consistency_undetermined": 1}
     # Every class unsatisfiable: almost always an inconsistent ontology. There are no
     # useful links to store, so say why instead of reporting a silent success.
     unsatisfiable = set(classification.get("unsatisfiable") or ())

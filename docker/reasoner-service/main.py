@@ -416,6 +416,8 @@ def get_consistency(version_id: str, reasoner: str = Query(default_reasoner())):
         # being unsatisfiable.
         "consistent": not (result.inconsistent or
                            0 < result.class_count <= len(result.unsatisfiable)),
+        # True: the reasoner gave up on the check, so `consistent` is not established.
+        "consistency_undetermined": result.consistency_undetermined,
         "unsatisfiable_classes": result.unsatisfiable,
         "unsatisfiable_count": len(result.unsatisfiable),
     }

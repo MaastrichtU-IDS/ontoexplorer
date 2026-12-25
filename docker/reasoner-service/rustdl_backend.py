@@ -270,6 +270,10 @@ class RustdlBackend:
             logging.getLogger("reasoner-service").warning(
                 "rustdl_incomplete version_id=%s timed_out_pairs=%s",
                 version_id, cls.timed_out_pairs)
+        consistency_undetermined = bool(cls.consistency_undetermined)
+        if consistency_undetermined:
+            logging.getLogger("reasoner-service").warning(
+                "rustdl_consistency_undetermined version_id=%s", version_id)
 
         return ClassificationResult(
             version_id=version_id,
@@ -285,6 +289,7 @@ class RustdlBackend:
             repairs=repairs,
             complete=bool(cls.complete),
             inconsistent=bool(cls.inconsistent),
+            consistency_undetermined=consistency_undetermined,
         )
 
     def justify(self, ntriples: str, sub: str, sup: str,

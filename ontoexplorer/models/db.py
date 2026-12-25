@@ -280,6 +280,7 @@ class OntologyVersion(Base):
     # records repairs, {} = reasoned with nothing to repair. Surfaced on the
     # version detail so curators can see the ontology was patched to reason. Also
     # holds run markers: "partial" (result is missing links),
+    # "consistency_undetermined" (the consistency check gave up),
     # "all_unsatisfiable" (ontology probably inconsistent), "el_saturation", ….
     reason_repairs: Mapped[dict | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql"), nullable=True)

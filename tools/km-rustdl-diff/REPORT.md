@@ -5,6 +5,11 @@
 > 90.0%. Both were wrong. The blow-ups came from how the two results were
 > compared, and most of the remaining differences came from OntoExplorer's
 > wrapper around rustdl. See [What changed](#what-changed).
+>
+> **Updated 25 December 2026.** Three ontologies counted under "links that rustdl
+> misses" are inconsistent, and rustdl is right about them. That leaves 246 missed
+> links in 7 versions, not 408 in 10. The 18 versions still in question were rerun
+> with rustdl 0.8.2, which gave the same answers as 0.8.1.
 
 ## Scope
 
@@ -37,6 +42,8 @@ and with rustdl 0.8.1 and km 2.1.1. Konclude 0.7.0 served as a third reasoner.
 | km misses links only | 60 |
 
 Three of the 13 versions where rustdl misses links also have links that km misses.
+Another three of the 13 (`hasco`, `hhear_properties`, `sco-2`) are inconsistent, which
+neither km nor Konclude found (finding 3). They still count as disagreements.
 
 ## Findings
 
@@ -69,12 +76,27 @@ stores**, and was still present in release 0.4.257.
 
 ### 3. Links that rustdl misses
 
-Konclude derives all of the links that rustdl 0.8.1 misses: 408, in 10 versions.
-They are in `enanomapper` (2 versions), `uo`, `teo`, `sco-2`, `hasco`,
-`hhear_properties`, `untitled-ontology-26`, `mfmo` and `deliverycontext`.
+rustdl 0.8.1 and 0.8.2 miss 246 links in 7 versions, all derived by both km and
+Konclude:
 
-The original version, 0.4.44, missed 34,686 links in 14 versions. Of these, 30,282
-were in `thyroid_cancer_ontology` and 3,969 in `roo`; 0.8.1 finds both sets. The
+| Versions | Links |
+|---|---|
+| `uo`, `teo`, `enanomapper` (2 versions) | 54 each, the same 54 pairs |
+| `untitled-ontology-26` | 28 |
+| `mfmo`, `deliverycontext` | 1 each |
+
+The same 54 pairs also appeared to be missing from `hasco`, `hhear_properties` and
+`sco-2`, which brought the earlier total to 408 in 10 versions. Those three are
+inconsistent, so every link follows and these are not separate misses. `sh:namespace`
+has range `xsd:anyURI`, but one of its values is a plain string. rustdl finds this
+when it reads the RDF/XML. OntoExplorer sends it OWL/XML for these ontologies, because
+they use `owl:AllDisjointClasses`. From that, rustdl gives up on the consistency check
+and says so (`consistency_undetermined`), but the wrapper ignored the flag. Both km and
+Konclude reported all three as consistent.
+
+The original version, 0.4.44, missed 34,686 links in 14 versions, still counting the
+three inconsistent ones. Of these, 30,282 were in `thyroid_cancer_ontology` and 3,969
+in `roo`; 0.8.1 finds both sets. The
 other 228,600 links that seemed to be missing from `thyroid_cancer_ontology` were
 dropped by the wrapper. The first report called this case a km blow-up, but
 Konclude derives every link that km found.
@@ -86,11 +108,16 @@ Fifteen versions differed with the original reasoner versions:
 - **rustdl missed something that Konclude confirms (10):** `npo`, `gprov`,
   `sulo-pizza`, `media`, `ns-8`, `ebo-environmental-biorafinery-ontology`, `ssso`,
   `roo`, `ocre`, `nyon`. rustdl 0.8.1 resolves the last three. In the first five,
-  km and Konclude find the ontology inconsistent and rustdl 0.8.1 does not.
+  km and Konclude find the ontology inconsistent and rustdl 0.8.1 and 0.8.2 do not.
+  In `ssso` the missed class is declared disjoint with itself. `ns-8` has such a class
+  too, which is probably the cause there. rustdl ignores that axiom.
 - **km missed something that Konclude confirms (4):** `owl-4`, `hht`, `algorithms`
   and `0-1-10`. km 2.1.1 still misses all four. For `0-1-10`, rustdl has moved the
-  wrong way: 0.4.44 found the ontology inconsistent, as Konclude does, but 0.8.1
-  does not. The cause has not been traced.
+  wrong way: 0.4.44 found the ontology inconsistent, as Konclude does, but 0.8.1 and
+  0.8.2 do not. According to 0.4.44, the conflict is a boolean value for a subproperty
+  of `rdfs:comment`, which the ontology restricts to strings. The ontology declares
+  `rdfs:comment` as a data property, which OWL 2 DL does not allow, so this may be a
+  deliberate change in rustdl.
 - **Only km (1):** `chemrof` has one class that km finds unsatisfiable. Konclude does
   not, but rustdl 0.8.1 now does.
 
@@ -129,7 +156,8 @@ km failed on 164 versions in the first run. These were not rechecked:
 
 - **Konclude and km are not fully independent.** OntoExplorer converts the input
   for both in the same way, and that conversion can lose axioms, as `sri` and
-  `adicap` suggest. A link that one of them derives is good evidence. A link that it
+  `adicap` suggest. Both also miss the inconsistency in `hasco`, `hhear_properties`
+  and `sco-2`. A link that one of them derives is good evidence. A link that it
   does not derive is not evidence against it.
 - **Agreement was not fully rechecked.** Of the 1,691 versions that first appeared
   to agree, 1,679 were rerun with the original versions, which revealed one hidden
@@ -149,8 +177,15 @@ km failed on 164 versions in the first run. These were not rechecked:
 | 11 rustdl memory blow-ups | At least the smallest was a thread-pool failure; 8 of 11 now complete |
 | Built-in superclasses are a rustdl design choice | Konclude derives most of them too |
 
+| Second version (24 December) | Correction |
+|---|---|
+| rustdl 0.8.1 misses 408 links in 10 versions | 246 links in 7 versions; the other three are inconsistent |
+
 ## Data
 
 The Postgres table `km_rustdl_diff` holds the first run, one row per version. Its
 `km_only_pairs` and `rustdl_only_pairs` columns include both effects described in
 findings 1 and 2, so they should not be read as reasoner errors.
+
+The inputs and results for the 18 versions rerun with rustdl 0.8.2 are on the branch
+`km-rustdl-issue-775-files`, in `tools/km-rustdl-diff/issue-775`.
