@@ -237,11 +237,17 @@ class KmBackend:
             for s in sups:
                 direct_subs[s].append(c)
 
+        # km's `dropped` counts clauses outside the fragment it handled: with
+        # dropped > 0 the answer is sound but may miss entailments (km
+        # classify --help: "N > 0: incomplete answer"). Say so in the result,
+        # not only in the log, so callers that rely on completeness can see it.
         dropped = int(result.get("dropped", 0) or 0)
         if dropped:
             logging.getLogger("reasoner-service").warning(
                 "km_dropped_axioms version_id=%s dropped=%d (result may be incomplete)",
                 version_id, dropped)
+            repairs["km_dropped_axioms"] = dropped
+            complete = False
 
         classes.discard(OWL_THING); classes.discard(OWL_NOTHING)
         return ClassificationResult(

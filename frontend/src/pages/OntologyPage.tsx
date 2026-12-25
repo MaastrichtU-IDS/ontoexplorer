@@ -988,6 +988,7 @@ function repairLabel(kind: string, count: number): string {
     dropped_property_axioms: ['mismatched property axiom dropped', 'mismatched property axioms dropped'],
     km_lenient_rewrites: ['non-OWL 2 DL input rewrite by km --lenient', 'non-OWL 2 DL input rewrites by km --lenient'],
     km_lenient_ignored_axioms: ['non-OWL 2 DL axiom ignored by km --lenient', 'non-OWL 2 DL axioms ignored by km --lenient'],
+    km_dropped_axioms: ['axiom outside the fragment km handled (answer may be incomplete)', 'axioms outside the fragment km handled (answer may be incomplete)'],
   }
   const pair = map[kind]
   if (pair) return count === 1 ? pair[0] : pair[1]
