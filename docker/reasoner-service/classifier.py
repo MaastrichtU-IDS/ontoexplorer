@@ -36,3 +36,7 @@ class ClassificationResult:
     # The ontology has no model, so everything is entailed. Not the same as having
     # unsatisfiable classes, which a consistent ontology can have too.
     inconsistent: bool = False
+    # The reasoner gave up on the consistency check, so `inconsistent=False` means
+    # "not found inconsistent", not "consistent". rustdl reports this separately from
+    # `complete`, which can still be True.
+    consistency_undetermined: bool = False

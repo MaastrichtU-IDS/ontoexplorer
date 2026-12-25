@@ -1,4 +1,4 @@
-"""A partial classification is kept, but flagged on the version."""
+"""Partial results and undetermined consistency checks are flagged on the version."""
 
 import uuid
 from unittest.mock import AsyncMock, patch
@@ -14,6 +14,8 @@ from ontoexplorer.modules.jobs import tasks
 @pytest.mark.parametrize("result, expected", [
     ({"complete": False, "repairs": {"x": 2}}, {"x": 2, "partial": 1}),
     ({"complete": True}, {}),
+    ({"complete": True, "consistency_undetermined": True}, {"consistency_undetermined": 1}),
+    ({"consistency_undetermined": False}, {}),
     ({}, {}),  # older reasoner builds do not report completeness
 ])
 async def test_partial_result_is_flagged(db_session, result, expected):

@@ -122,3 +122,22 @@ def test_unsatisfiable_class_keeps_only_links_from_asserted_parents():
     got = {c.removeprefix(EX): "".join(sorted(s.removeprefix(EX) for s in sups))
            for c, sups in r.superclasses.items()}
     assert got == {"U": "T", "V": "ABT"}
+
+
+@pytest.mark.parametrize("undetermined", [True, False])
+def test_undetermined_consistency_is_reported(monkeypatch, undetermined):
+    import rustdl
+    real = rustdl.classify_bytes
+
+    class _Result:
+        def __init__(self, inner):
+            self._inner = inner
+            self.consistency_undetermined = undetermined
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(rustdl, "classify_bytes", lambda *a, **k: _Result(real(*a, **k)))
+    r = RustdlBackend().classify_ntriples(NT, "v-test")
+    assert r.consistency_undetermined is undetermined
+    assert r.complete and not r.inconsistent
