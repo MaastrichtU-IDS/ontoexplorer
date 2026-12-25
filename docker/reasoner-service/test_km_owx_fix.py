@@ -426,3 +426,25 @@ def test_km_forced_route_declines_instead_of_approximating():
     assert backend.classify_ntriples(nt, "test-km-auto").superclasses.get(A) == [B]
     with pytest.raises(ValueError, match="km declined: .*approximate"):
         backend.classify_ntriples(nt, "test-km-forced", {"route": "cb_absorb8"})
+
+
+def test_km_dropped_axioms_mark_the_result_incomplete(monkeypatch):
+    """km's `dropped` > 0 means clauses outside the handled fragment were left
+    out: a sound but possibly incomplete answer. The result must say so."""
+    pytest.importorskip("pyoxigraph")
+    pytest.importorskip("pyhornedowl")
+    import json
+    import subprocess
+
+    from km_backend import KmBackend
+
+    def fake_run(cmd, **kwargs):
+        out = {"consistent": True, "subsumptions": [[A, B], [A, C], [B, C]],
+               "unsatisfiable": [], "dropped": 2}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(out), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    result = KmBackend().classify_ntriples(_abc_nt(), "test-km-dropped")
+    assert result.complete is False
+    assert result.repairs == {"km_dropped_axioms": 2}
+    assert result.superclasses.get(A) == [C]
