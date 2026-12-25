@@ -1,0 +1,48 @@
+{
+ "class_count": 134,
+ "collapsed_operands": [
+  0,
+  0
+ ],
+ "complete": true,
+ "completeness_guaranteed": false,
+ "complex_disjoint_unverified": 0,
+ "consistency_undetermined": false,
+ "conversion_timed_out": false,
+ "data_case_split_risk": true,
+ "depth_capped_pairs": 0,
+ "derived_same_undecided": 0,
+ "dropped": {
+  "DataPropertyRange: unsupported data range": 14,
+  "RDF/XML: unmapped structures": 2,
+  "RDF/XML: unmapped triples": 4,
+  "RDF/XML: unresolved logical ontology annotations": 8
+ },
+ "file": "deliverycontext--2039e8cc-a38c-41af-a3b4-c5b0171576ad.rdf",
+ "format": "rdf-xml",
+ "global_timeout_ms": 180000,
+ "inconsistent": false,
+ "matrix_closure_added_pairs": 0,
+ "no_verdict_pairs": 0,
+ "nonsimple_out_of_profile": 0,
+ "per_pair_timeout_ms": 200,
+ "prep_timed_out": false,
+ "relies_on_trusted_consistency": true,
+ "rustdl": "0.8.2",
+ "seconds": 0.2,
+ "string_check_incomplete": 0,
+ "tbox_individuals_unseeded": false,
+ "timed_out_pairs": 0,
+ "universal_role_ordinary": false,
+ "unsatisfiable": [],
+ "warnings": [
+  "IncompleteClassificationWarning: the classification trusted wedge models that touch a nominal while some ABox fact did not apply in them, so a subsumption or an unsatisfiable class that depends on an individual's facts may be missing. It is still sound (no false subsumptions); check result.wedge_abox_blind. RUSTDL_CLASSIFY_WEDGE_ABOX_DEMOTE=1 decides those classes on the main tableau, at a time cost.",
+  "TrustedConsistencyWarning: classify took the ontology as consistent on the consistency wedge's model alone, which is not proven complete; if that model is wrong the ontology is inconsistent (see TrustedConsistencyWarning).",
+  "DroppedAxiomsWarning: classify: 28 item(s) not understood and dropped (DataPropertyRange: unsupported data range \u00d714, RDF/XML: unmapped structures \u00d72, RDF/XML: unmapped triples \u00d74, RDF/XML: unresolved logical ontology annotations \u00d78); the answer is computed over a weaker ontology, so an entailment may be missing (see DroppedAxiomsWarning).",
+  "DataCaseSplitWarning: classify: a data range here may need reasoning by cases (a range that is not a single value meets another of its datatype), which rustdl does not do. Positive answers are sound; a negative answer or a missing entailment may be wrong (see DataCaseSplitWarning)."
+ ],
+ "wedge_abox_blind": true,
+ "wedge_clauses_deferred": 0,
+ "wedge_clauses_refused": 0,
+ "wedge_hierarchy_blind": false
+}

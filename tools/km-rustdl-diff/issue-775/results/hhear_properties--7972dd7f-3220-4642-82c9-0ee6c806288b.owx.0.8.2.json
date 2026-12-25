@@ -1,0 +1,43 @@
+{
+ "class_count": 2520,
+ "collapsed_operands": [
+  0,
+  0
+ ],
+ "complete": true,
+ "completeness_guaranteed": false,
+ "complex_disjoint_unverified": 0,
+ "consistency_undetermined": true,
+ "conversion_timed_out": false,
+ "data_case_split_risk": true,
+ "depth_capped_pairs": 0,
+ "derived_same_undecided": 0,
+ "dropped": {},
+ "file": "hhear_properties--7972dd7f-3220-4642-82c9-0ee6c806288b.owx",
+ "format": "owx",
+ "global_timeout_ms": 180000,
+ "inconsistent": false,
+ "matrix_closure_added_pairs": 0,
+ "no_verdict_pairs": 0,
+ "nonsimple_out_of_profile": 0,
+ "per_pair_timeout_ms": 200,
+ "prep_timed_out": false,
+ "relies_on_trusted_consistency": false,
+ "rustdl": "0.8.2",
+ "seconds": 14.72,
+ "string_check_incomplete": 0,
+ "tbox_individuals_unseeded": true,
+ "timed_out_pairs": 0,
+ "universal_role_ordinary": false,
+ "unsatisfiable": [],
+ "warnings": [
+  "IncompleteClassificationWarning: the classification ran without role-hierarchy matching (Layer A is off: RUSTDL_CLASSIFY_ROLE_HIERARCHY=0, or the role closure exceeded RUSTDL_CLASSIFY_ROLE_HIERARCHY_MAX_CLOSURE), so entailments that need sub-role, inverse or symmetric reasoning may be missing. It is still sound (no false subsumptions); check result.wedge_hierarchy_blind.",
+  "IncompleteClassificationWarning: the classification trusted wedge models that touch a nominal while some ABox fact did not apply in them, so a subsumption or an unsatisfiable class that depends on an individual's facts may be missing. It is still sound (no false subsumptions); check result.wedge_abox_blind. RUSTDL_CLASSIFY_WEDGE_ABOX_DEMOTE=1 decides those classes on the main tableau, at a time cost.",
+  "IncompleteClassificationWarning: the classification's probes did not instantiate some individual named in TBox nominals, so a subsumption or an unsatisfiable class that follows from what the TBox says about it may be missing. It is still sound (no false subsumptions); check result.tbox_individuals_unseeded. RUSTDL_CLASSIFY_TBOX_INDIVIDUALS=1 seeds those individuals, at a time cost.",
+  "DataCaseSplitWarning: classify: a data range here may need reasoning by cases (a range that is not a single value meets another of its datatype), which rustdl does not do. Positive answers are sound; a negative answer or a missing entailment may be wrong (see DataCaseSplitWarning)."
+ ],
+ "wedge_abox_blind": true,
+ "wedge_clauses_deferred": 0,
+ "wedge_clauses_refused": 0,
+ "wedge_hierarchy_blind": true
+}

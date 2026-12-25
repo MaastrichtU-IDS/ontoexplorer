@@ -1,0 +1,46 @@
+{
+ "class_count": 18,
+ "collapsed_operands": [
+  0,
+  0
+ ],
+ "complete": true,
+ "completeness_guaranteed": false,
+ "complex_disjoint_unverified": 0,
+ "consistency_undetermined": false,
+ "conversion_timed_out": false,
+ "data_case_split_risk": false,
+ "depth_capped_pairs": 0,
+ "derived_same_undecided": 0,
+ "dropped": {
+  "DataPropertyAssertion: unsupported data range": 1,
+  "DataPropertyRange: approximated (xsd:date: outside the OWL 2 datatype map, cross-datatype disjointness only within a single data range)": 1,
+  "DataPropertyRange: unsupported data range": 8,
+  "RDF/XML: unmapped triples": 281
+ },
+ "file": "media--73160565-c85c-4596-a381-e71e6e8a8054.rdf",
+ "format": "rdf-xml",
+ "global_timeout_ms": 180000,
+ "inconsistent": false,
+ "matrix_closure_added_pairs": 0,
+ "no_verdict_pairs": 0,
+ "nonsimple_out_of_profile": 0,
+ "per_pair_timeout_ms": 200,
+ "prep_timed_out": false,
+ "relies_on_trusted_consistency": true,
+ "rustdl": "0.8.2",
+ "seconds": 0.02,
+ "string_check_incomplete": 0,
+ "tbox_individuals_unseeded": false,
+ "timed_out_pairs": 0,
+ "universal_role_ordinary": false,
+ "unsatisfiable": [],
+ "warnings": [
+  "TrustedConsistencyWarning: classify took the ontology as consistent on the consistency wedge's model alone, which is not proven complete; if that model is wrong the ontology is inconsistent (see TrustedConsistencyWarning).",
+  "DroppedAxiomsWarning: classify: 291 item(s) not understood and dropped (DataPropertyAssertion: unsupported data range \u00d71, DataPropertyRange: approximated (xsd:date: outside the OWL 2 datatype map, cross-datatype disjointness only within a single data range) \u00d71, DataPropertyRange: unsupported data range \u00d78, RDF/XML: unmapped triples \u00d7281); the answer is computed over a weaker ontology, so an entailment may be missing (see DroppedAxiomsWarning)."
+ ],
+ "wedge_abox_blind": false,
+ "wedge_clauses_deferred": 0,
+ "wedge_clauses_refused": 0,
+ "wedge_hierarchy_blind": false
+}

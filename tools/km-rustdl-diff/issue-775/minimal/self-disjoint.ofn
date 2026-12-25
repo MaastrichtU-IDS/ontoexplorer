@@ -1,0 +1,5 @@
+Prefix(:=<http://e/>)
+Ontology(<http://e/o>
+Declaration(Class(:A))
+DisjointClasses(:A :A)
+)

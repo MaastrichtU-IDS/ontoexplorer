@@ -1,0 +1,45 @@
+{
+ "class_count": 336,
+ "collapsed_operands": [
+  0,
+  0
+ ],
+ "complete": true,
+ "completeness_guaranteed": false,
+ "complex_disjoint_unverified": 0,
+ "consistency_undetermined": false,
+ "conversion_timed_out": false,
+ "data_case_split_risk": true,
+ "depth_capped_pairs": 0,
+ "derived_same_undecided": 0,
+ "dropped": {
+  "DataPropertyRange: unsupported data range": 2,
+  "RDF/XML: unmapped triples": 55,
+  "SubClassOf: unsupported data range": 2
+ },
+ "file": "0-1-10--4b242a37-71c7-4608-8278-33d10193e63e.rdf",
+ "format": "rdf-xml",
+ "global_timeout_ms": 180000,
+ "inconsistent": false,
+ "matrix_closure_added_pairs": 0,
+ "no_verdict_pairs": 0,
+ "nonsimple_out_of_profile": 0,
+ "per_pair_timeout_ms": 200,
+ "prep_timed_out": false,
+ "relies_on_trusted_consistency": false,
+ "rustdl": "0.8.2",
+ "seconds": 0.4,
+ "string_check_incomplete": 0,
+ "tbox_individuals_unseeded": false,
+ "timed_out_pairs": 0,
+ "universal_role_ordinary": false,
+ "unsatisfiable": [],
+ "warnings": [
+  "DroppedAxiomsWarning: classify: 59 item(s) not understood and dropped (DataPropertyRange: unsupported data range \u00d72, RDF/XML: unmapped triples \u00d755, SubClassOf: unsupported data range \u00d72); the answer is computed over a weaker ontology, so an entailment may be missing (see DroppedAxiomsWarning).",
+  "DataCaseSplitWarning: classify: a data range here may need reasoning by cases (a range that is not a single value meets another of its datatype), which rustdl does not do. Positive answers are sound; a negative answer or a missing entailment may be wrong (see DataCaseSplitWarning)."
+ ],
+ "wedge_abox_blind": false,
+ "wedge_clauses_deferred": 0,
+ "wedge_clauses_refused": 0,
+ "wedge_hierarchy_blind": false
+}

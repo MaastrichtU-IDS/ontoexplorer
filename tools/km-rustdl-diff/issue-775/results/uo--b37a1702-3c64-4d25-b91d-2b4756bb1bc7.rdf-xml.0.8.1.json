@@ -1,0 +1,41 @@
+{
+ "class_count": 574,
+ "collapsed_operands": [
+  0,
+  0
+ ],
+ "complete": true,
+ "completeness_guaranteed": false,
+ "complex_disjoint_unverified": 0,
+ "consistency_undetermined": false,
+ "conversion_timed_out": false,
+ "data_case_split_risk": false,
+ "depth_capped_pairs": 0,
+ "derived_same_undecided": 0,
+ "dropped": {},
+ "file": "uo--b37a1702-3c64-4d25-b91d-2b4756bb1bc7.rdf",
+ "format": "rdf-xml",
+ "global_timeout_ms": 180000,
+ "inconsistent": false,
+ "matrix_closure_added_pairs": 0,
+ "no_verdict_pairs": 0,
+ "nonsimple_out_of_profile": 0,
+ "per_pair_timeout_ms": 200,
+ "prep_timed_out": false,
+ "relies_on_trusted_consistency": true,
+ "rustdl": "0.8.1",
+ "seconds": 0.14,
+ "string_check_incomplete": 0,
+ "tbox_individuals_unseeded": true,
+ "timed_out_pairs": 0,
+ "universal_role_ordinary": false,
+ "unsatisfiable": [],
+ "warnings": [
+  "IncompleteClassificationWarning: the classification's probes did not instantiate some individual named in TBox nominals, so a subsumption or an unsatisfiable class that follows from what the TBox says about it may be missing. It is still sound (no false subsumptions); check result.tbox_individuals_unseeded. RUSTDL_CLASSIFY_TBOX_INDIVIDUALS=1 seeds those individuals, at a time cost.",
+  "TrustedConsistencyWarning: classify took the ontology as consistent on the consistency wedge's model alone, which is not proven complete; if that model is wrong the ontology is inconsistent (see TrustedConsistencyWarning)."
+ ],
+ "wedge_abox_blind": false,
+ "wedge_clauses_deferred": 0,
+ "wedge_clauses_refused": 0,
+ "wedge_hierarchy_blind": false
+}
