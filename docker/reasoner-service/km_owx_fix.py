@@ -1,6 +1,6 @@
 """Prepare the OWL/XML fed to km so km reads exactly the logical content.
 
-Three km input checks (km >= v1.4.4, still in v2.1.1) reject content that is
+Three km input checks (km >= v1.4.4, still in v2.1.3) reject content that is
 common in published ontologies but has no logical meaning. Each is fixed
 losslessly on the OWL/XML that horned-owl produces (after the disjointness
 fix), before ``km classify`` sees it (the backend then converts the result to
