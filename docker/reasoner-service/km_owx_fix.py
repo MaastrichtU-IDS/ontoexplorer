@@ -158,4 +158,6 @@ def prepare_owx_for_km(owx: str) -> tuple[str, list[tuple[str, str]]]:
 
     if root.tag.startswith("{"):
         ET.register_namespace("", root.tag[1: root.tag.index("}")])
-    return ET.tostring(root, encoding="unicode"), missing
+    # Never write <Literal/>: horned-owl's OWL/XML reader allocates memory without
+    # end on it, but reads <Literal></Literal> fine.
+    return ET.tostring(root, encoding="unicode", short_empty_elements=False), missing
