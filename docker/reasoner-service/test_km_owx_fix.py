@@ -448,3 +448,19 @@ def test_km_dropped_axioms_mark_the_result_incomplete(monkeypatch):
     assert result.complete is False
     assert result.repairs == {"km_dropped_axioms": 2}
     assert result.superclasses.get(A) == [C]
+
+
+def test_empty_literal_is_not_written_as_a_self_closing_tag():
+    """horned-owl's OWL/XML reader allocates memory without end on
+    ``<Literal/>``, but reads ``<Literal></Literal>`` fine."""
+    owx, _ = kof.prepare_owx_for_km(_owx(
+        f'<DataPropertyAssertion><DataProperty IRI="{P}"/>'
+        f'<NamedIndividual IRI="{A}"/><Literal></Literal></DataPropertyAssertion>'))
+    # Check the text before parsing it: a regression must fail here, not
+    # exhaust the memory of the machine that runs the tests.
+    assert "<Literal></Literal>" in owx
+    assert "/>" not in owx
+
+    pyhornedowl = pytest.importorskip("pyhornedowl")
+    onto = pyhornedowl.open_ontology_from_string(owx, serialization="owx")
+    assert f'DataPropertyAssertion(<{P}> <{A}> "")' in onto.save_to_string(serialization="ofn")
