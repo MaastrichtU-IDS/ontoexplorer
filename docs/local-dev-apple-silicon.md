@@ -26,7 +26,7 @@ only ever pulled in by an explicit `-f docker-compose.arm64.yml` (or the
 
 ### Reasoner coverage in the arm64 image
 
-- **rustdl** — PyPI aarch64 wheel. The default reasoner, and the justifier for
+- **rustdl** — PyPI aarch64 wheel. The fallback for km (the default reasoner), and the justifier for
   every reasoner. Version is pinned in `docker/reasoner-service/Dockerfile.arm64`.
 - **km** — kobayashi-marust, compiled from source for aarch64.
 - **konclude** — no arm64 build exists anywhere; bundled as the x86_64 binary

@@ -10,7 +10,7 @@ from ontoexplorer.config import get_settings
 @pytest.fixture(autouse=True)
 def _reasoners(monkeypatch):
     async def _names():
-        return {"whelk", "rustdl"}
+        return {"km", "rustdl"}
     monkeypatch.setattr(reasoning, "available_reasoner_names", _names)
 
 

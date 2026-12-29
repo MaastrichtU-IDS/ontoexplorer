@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 from ontoexplorer.clients.reasoning import (
     ClassNotFoundError,
     ReasoningNotReadyError,
+    classified_by,
     list_reasoners as elk_list_reasoners,
     request_justification as elk_request_justification,
     subclasses as elk_subclasses,
@@ -4139,7 +4140,8 @@ async def inferred_children(
         return {"terms": terms, "reasoning_available": True}
 
     try:
-        classification = await get_classification(version_id, reasoner=version.reasoner)
+        classification = await get_classification(
+            version_id, reasoner=classified_by(version))
     except Exception:
         return {"terms": [], "reasoning_available": False}
 
@@ -4409,7 +4411,7 @@ async def get_justification(
     try:
         elk_result = await elk_request_justification(
             version_id, sub, sup, max_justifications,
-            reasoner=version.reasoner, cache_only=True,
+            reasoner=classified_by(version), cache_only=True,
         )
         if elk_result.get("reasoning_available") is False:
             return {

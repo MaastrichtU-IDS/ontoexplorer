@@ -8,7 +8,7 @@ from ontoexplorer.clients import reasoning
 @pytest.fixture(autouse=True)
 def _reasoners(monkeypatch):
     async def _names():
-        return {"whelk", "rustdl"}
+        return {"km", "rustdl"}
     monkeypatch.setattr(reasoning, "available_reasoner_names", _names)
 
 
@@ -54,7 +54,7 @@ async def test_submit_defaults_reasoner_when_omitted(client, user_and_key, _allo
     auth = {"Authorization": f"Bearer {key}"}
     r = await client.post("/api/v1/ontologies", json={"iri": "http://x/o.owl"}, headers=auth)
     assert r.status_code == 200
-    assert _captured_delay.get("reasoner") == "rustdl"   # app default
+    assert _captured_delay.get("reasoner") == "km"   # app default
 
 
 @pytest.mark.anyio

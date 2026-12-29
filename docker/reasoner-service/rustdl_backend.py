@@ -64,63 +64,10 @@ class RustdlBackend:
 
         # Input repairs for horned-owl's strict RDF reader, applied before the
         # RDF/XML serialize so both the plain and disjoint_fix OWX paths see the
-        # repaired graph. Each repair works around non-conformant published content
-        # that would otherwise ABORT the parse; the counts are recorded on
-        # `repairs` and surfaced as version metadata so curators can see the
-        # ontology was patched to reason.
-        repairs: dict = {}
-        log = logging.getLogger("reasoner-service")
-
-        # (1) extra rdf:type on the ontology node (voaf:Vocabulary / adms /
-        # dcat …) — "Invalid annotation found". See ontology_type_fix.
-        import ontology_type_fix
-        _stripped = ontology_type_fix.strip_extra_ontology_types(store)
-        if _stripped:
-            repairs["stripped_ontology_types"] = _stripped
-            log.info("rustdl_stripped_ontology_types version_id=%s removed=%s",
-                     version_id, _stripped)
-
-        # (2) owl:equivalentClass operand that is a used-but-undeclared class —
-        # "Unknown entity in equivalent class statement". See equiv_class_fix.
-        import equiv_class_fix
-        _injected = equiv_class_fix.inject_equivalent_class_declarations(store)
-        if _injected:
-            repairs["injected_class_declarations"] = len(_injected)
-            log.info("rustdl_injected_class_declarations version_id=%s count=%s",
-                     version_id, len(_injected))
-
-        # (3) owl:equivalentProperty / rdfs:subPropertyOf linking properties of
-        # mismatched kind (object/data/annotation, or a bare rdf:Property) —
-        # "Types of two properties do not match". See property_pun_fix.
-        import property_pun_fix
-        _dropped = property_pun_fix.drop_mismatched_property_axioms(store)
-        if _dropped:
-            repairs["dropped_property_axioms"] = _dropped
-            log.info("rustdl_dropped_property_axioms version_id=%s count=%s",
-                     version_id, _dropped)
-
-        # (4) a triple whose PREDICATE is an RDF/XML reserved syntax term
-        # (rdf:about, rdf:resource, …) — leaked RDF/XML syntax that the serialize
-        # below cannot represent ("reserved syntax term is not allowed as a
-        # predicate"), which aborts classification before reasoning. Carries no
-        # OWL meaning, so dropping is lossless. See reserved_predicate_fix.
-        import reserved_predicate_fix
-        _dropped_reserved = reserved_predicate_fix.drop_reserved_syntax_predicate_triples(store)
-        if _dropped_reserved:
-            repairs["dropped_reserved_syntax_predicates"] = _dropped_reserved
-            log.info("rustdl_dropped_reserved_syntax_predicates version_id=%s count=%s",
-                     version_id, _dropped_reserved)
-
-        # (5) a restriction whose onProperty is a kind horned-owl can't use in a
-        # restriction (annotation / bare rdf:Property / undeclared) — "Unexpected
-        # property kind in restriction" aborts the parse. Reconcile the property's
-        # kind to what the restriction's filler requires. See restriction_property_fix.
-        import restriction_property_fix
-        _retyped = restriction_property_fix.reconcile_restriction_property_kinds(store)
-        if _retyped:
-            repairs["reconciled_restriction_properties"] = _retyped
-            log.info("rustdl_reconciled_restriction_properties version_id=%s count=%s",
-                     version_id, _retyped)
+        # repaired graph. The counts are recorded on `repairs` and surfaced as
+        # version metadata so curators can see the ontology was patched to reason.
+        import input_repairs
+        repairs = input_repairs.apply_input_repairs(store, "rustdl", version_id)
 
         rdfxml = pyoxigraph.serialize(
             (q.triple for q in store.quads_for_pattern(None, None, None, None)),

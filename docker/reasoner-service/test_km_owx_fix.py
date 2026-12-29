@@ -356,6 +356,54 @@ def test_lenient_result_that_ignored_axioms_is_marked_incomplete(monkeypatch):
     assert result.complete is False
 
 
+@pytest.mark.parametrize("warning, ignored", [
+    ("ignored 3 rule(s) with SWRL built-in atoms that km could not process; entailments "
+     "that need these rules are missing from the answer", 3),
+    ("ignored 31 data property assertion(s) outside OWL 2 DL: the value has a datatype "
+     "that is not in the OWL 2 datatype map", 31),
+])
+def test_ignored_rules_and_data_assertions_make_the_result_incomplete(
+        monkeypatch, warning, ignored):
+    pytest.importorskip("pyoxigraph")
+    pytest.importorskip("pyhornedowl")
+    from km_backend import KmBackend
+
+    _fake_km(monkeypatch, (2, _NOT_DL), [
+        "ignored 11 annotation(s) without checking them; annotations do not affect reasoning",
+        warning])
+    result = KmBackend().classify_ntriples(_abc_nt(), "test-km-lenient-rules")
+    assert result.repairs == {"km_lenient_rewrites": 2, "km_lenient_ignored_axioms": ignored}
+    assert result.complete is False
+
+
+def test_ignored_annotations_leave_the_result_complete(monkeypatch):
+    pytest.importorskip("pyoxigraph")
+    pytest.importorskip("pyhornedowl")
+    from km_backend import KmBackend
+
+    _fake_km(monkeypatch, (2, _NOT_DL), [
+        "ignored 11 annotation(s) without checking them; annotations do not affect reasoning"])
+    result = KmBackend().classify_ntriples(_abc_nt(), "test-km-lenient-annotations")
+    assert result.repairs == {"km_lenient_rewrites": 1}
+    assert result.complete is True
+
+
+def test_stripping_many_annotations_takes_linear_time():
+    """elem.remove() in a loop took an hour on ontologies with over a million
+    annotations. 200,000 of them took minutes that way; now well under a second."""
+    import time
+
+    root = ET.Element("Ontology")
+    for i in range(200_000):
+        ET.SubElement(root, "AnnotationAssertion")
+        if i % 1000 == 0:
+            ET.SubElement(root, "SubClassOf")
+    start = time.monotonic()
+    assert kof.strip_annotations(root) == 200_000
+    assert time.monotonic() - start < 10
+    assert len(root) == 200 and {e.tag for e in root} == {"SubClassOf"}
+
+
 @pytest.mark.parametrize("rc, err", [
     (2, "error: something else went wrong"),           # no --lenient hint
     (3, "unsupported: cannot validate or reason over unresolved owl:imports"),

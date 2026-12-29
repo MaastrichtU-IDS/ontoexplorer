@@ -43,7 +43,7 @@ async def _version_reasoner(db: AsyncSession, ontology_id: str, version_id: str)
     )).scalar_one_or_none()
     if v is None:
         raise HTTPException(404, "version not found")
-    return v.reasoner
+    return _reasoning.classified_by(v)
 
 
 def _proxy_error(exc: httpx.HTTPStatusError) -> HTTPException:

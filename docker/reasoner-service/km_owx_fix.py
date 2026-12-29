@@ -86,12 +86,14 @@ def strip_annotations(root) -> int:
 
     def prune(elem) -> None:
         nonlocal removed
-        for child in list(elem):
-            if _local(child.tag) in _ANNOTATION_ELEMENTS:
-                elem.remove(child)
-                removed += 1
-            else:
-                prune(child)
+        # Rebuild the child list once: elem.remove() scans from the start each
+        # time, which is quadratic on a root with millions of annotations.
+        kept = [c for c in elem if _local(c.tag) not in _ANNOTATION_ELEMENTS]
+        if len(kept) != len(elem):
+            removed += len(elem) - len(kept)
+            elem[:] = kept
+        for child in kept:
+            prune(child)
 
     prune(root)
     return removed
@@ -101,13 +103,18 @@ def drop_builtin_declarations(root) -> int:
     """Remove top-level declarations of built-in (owl:/rdf:/rdfs:/xsd:) IRIs,
     in place. Returns the number removed."""
     prefixes = _prefixes(root)
-    removed = 0
-    for decl in [e for e in root if _local(e.tag) == "Declaration"]:
-        entity = next(iter(decl), None)
+
+    def builtin(e) -> bool:
+        if _local(e.tag) != "Declaration":
+            return False
+        entity = next(iter(e), None)
         iri = _resolve(entity, prefixes) if entity is not None else None
-        if iri is not None and iri.startswith(_BUILTIN_NS):
-            root.remove(decl)
-            removed += 1
+        return iri is not None and iri.startswith(_BUILTIN_NS)
+
+    kept = [e for e in root if not builtin(e)]
+    removed = len(root) - len(kept)
+    if removed:
+        root[:] = kept
     return removed
 
 
@@ -158,6 +165,4 @@ def prepare_owx_for_km(owx: str) -> tuple[str, list[tuple[str, str]]]:
 
     if root.tag.startswith("{"):
         ET.register_namespace("", root.tag[1: root.tag.index("}")])
-    # Never write <Literal/>: horned-owl's OWL/XML reader allocates memory without
-    # end on it, but reads <Literal></Literal> fine.
     return ET.tostring(root, encoding="unicode", short_empty_elements=False), missing

@@ -824,7 +824,7 @@ def ingest_ontology(
     format: str | None = None,
     owner_id: str | None = None,
     groups: list[str] | None = None,
-    reasoner: str = "rustdl",
+    reasoner: str | None = None,
     reasoner_profile_id: str | None = None,
     declared_license: str | None = None,
     source_catalogue: str | None = None,
@@ -852,7 +852,9 @@ def ingest_ontology(
         iri=iri, url=url, raw_bytes=raw_bytes,
         filename=filename, content_type=content_type, format=parse_format(format),
         owner_id=owner_id, groups=groups or [],
-        reasoner=reasoner, reasoner_profile_id=reasoner_profile_id,
+        # Auto-sync, inbound and discovery ingests name no reasoner.
+        reasoner=reasoner or get_settings().default_reasoner,
+        reasoner_profile_id=reasoner_profile_id,
         declared_license=declared_license,
         source_catalogue=source_catalogue,
         source_acronym=source_acronym,
@@ -1093,6 +1095,113 @@ def _named_classes_in_store(ontology_id: str, version_id: str) -> set[str]:
         return set()
 
 
+async def _classify_with_fallbacks(classify, *, reasoner: str, params: dict,
+                                   version_id: str) -> tuple[dict, dict]:
+    """Classify with ``reasoner`` and recover from failures.
+
+    ``classify(params, reasoner)`` runs one classification and returns its result.
+    Returns ``(classification, markers)``; the markers go into ``reason_repairs`` and
+    say which fallback produced the result (see ``reasoning.classified_by``).
+
+    km runs first when it is the version's reasoner. Its answer is kept when complete.
+    If km fails or gives an incomplete answer, rustdl runs with its own fallbacks. If
+    rustdl then fails too, an incomplete km answer is better than none.
+    """
+    from ontoexplorer.clients.reasoning import ReasoningFailed
+
+    # A profile that forces another km route asks for that route, not for any answer.
+    if reasoner != "km" or (params.get("route") or "auto") != "auto":
+        return await _classify_rustdl_chain(
+            classify, reasoner=reasoner, params=params, version_id=version_id)
+
+    km_partial, km_error = None, None
+    try:
+        km_result = await classify(params, "km")
+        if km_result.get("complete") is not False:
+            return km_result, {}
+        km_partial = km_result
+        log.warning("reasoning_km_incomplete", version_id=version_id,
+                    repairs=km_result.get("repairs"))
+    except (TimeoutError, ReasoningFailed) as exc:
+        km_error = exc
+        log.warning("reasoning_km_failed", version_id=version_id, error=str(exc)[:200])
+
+    try:
+        classification, markers = await _classify_rustdl_chain(
+            classify, reasoner="rustdl", params={}, version_id=version_id,
+            km_tried=True, km_error=km_error)
+    except (TimeoutError, ReasoningFailed) as exc:
+        if km_partial is None:
+            raise
+        log.warning("reasoning_km_partial_kept", version_id=version_id, error=str(exc)[:200])
+        return km_partial, {}
+    return classification, {**markers, "rustdl_fallback": 1}
+
+
+async def _classify_rustdl_chain(classify, *, reasoner: str, params: dict, version_id: str,
+                                 km_tried: bool = False, km_error: Exception | None = None,
+                                 ) -> tuple[dict, dict]:
+    """One run of ``reasoner``; if that is rustdl and it fails, its fallbacks.
+
+    ``km_tried`` and ``km_error`` describe a km run that came before, so that a rustdl
+    crash does not start the same km run again.
+    """
+    from ontoexplorer.clients.reasoning import ReasoningFailed
+
+    try:
+        return await classify(params, reasoner), {}
+    except (TimeoutError, ReasoningFailed) as exc:
+        # rustdl's full SROIQ tableau times out on some ontologies (EL saturation
+        # recovers those: sound, complete for EL), and its horned-owl RDF/XML reader
+        # crashes on others (km's independent reader recovers those). Both reach us as
+        # TimeoutError or ReasoningFailed; the message discriminates.
+        plan = _rustdl_fallback(
+            exc, reasoner=reasoner, saturation_only=bool(params.get("saturation_only")))
+        if plan == "raise":
+            raise
+        if plan == "el":
+            log.warning("reasoning_el_fallback", version_id=version_id, error=str(exc)[:200])
+            # May raise again -> genuine failure.
+            result = await classify({**params, "saturation_only": True}, reasoner)
+            _require_complete(result, "EL saturation", version_id)
+            return result, {"el_saturation": 1}
+
+        # Genuine rustdl crash (usually RDF/XML parsing).
+        if not km_tried:
+            log.warning("reasoning_km_fallback", version_id=version_id, error=str(exc)[:200])
+            try:
+                result = await classify(params, "km")
+            except (TimeoutError, ReasoningFailed) as km_exc:
+                km_error = km_exc
+            else:
+                _require_complete(result, "km", version_id)
+                return result, {"km_fallback": 1}
+        # km failed too. A TIMEOUT is a scale problem no parser fixes, so give up. A
+        # parse/validity failure means the ontology is non-conformant for BOTH Rust
+        # readers (horned-owl): ROBOT's OWL-API loads it leniently (dropping the
+        # unparseable triples) and hands clean OWL back to rustdl. Last resort; if ROBOT
+        # also fails, surface the ORIGINAL rustdl error, not km's or ROBOT's.
+        if km_error is not None and _km_fallback_next(km_error) == "raise":
+            raise exc
+        log.warning("reasoning_robot_fallback", version_id=version_id,
+                    error=str(km_error or exc)[:200])
+        try:
+            result = await classify(params, "robot")
+        except (TimeoutError, ReasoningFailed):
+            raise exc
+        _require_complete(result, "robot", version_id)
+        return result, {"robot_fallback": 1}
+
+
+def _require_complete(classification: dict, fallback: str, version_id: str) -> None:
+    """A fallback must not trade a failure for a silently partial hierarchy: fail, so
+    the job is visibly unclassified instead."""
+    from ontoexplorer.clients.reasoning import ReasoningFailed
+    if classification.get("complete") is False:
+        raise ReasoningFailed(
+            f"{fallback} fallback did not complete for {version_id} (partial result)")
+
+
 async def _reason_and_persist(db, version, version_id: str, ontology_id: str, job_id: str) -> dict:
     """Classify the asserted graph, persist inferred triples, and mark the job done.
 
@@ -1137,8 +1246,7 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
     import httpx as _httpx
     from ontoexplorer.config import get_settings as _get_settings
 
-    async def _classify(p: dict, reasoner: str | None = None) -> dict:
-        r = reasoner or version.reasoner
+    async def _classify(p: dict, r: str) -> dict:
         await reasoning_client.classify_v2(
             asserted_nt, version_id, reasoner=r, params=p, force=True
         )
@@ -1150,88 +1258,17 @@ async def _reason_and_persist(db, version, version_id: str, ontology_id: str, jo
             resp.raise_for_status()
         return resp.json()
 
-    el_fallback = False
-    km_fallback = False
-    robot_fallback = False
-    try:
-        classification = await _classify(params)
-    except (TimeoutError, reasoning_client.ReasoningFailed) as exc:
-        # rustdl's full SROIQ tableau times out on some ontologies (EL saturation
-        # recovers those — sound, complete for EL), and its horned-owl RDF/XML
-        # reader crashes on others (km's independent, RDF/XML-faithful reader
-        # recovers those). Both reach us as TimeoutError or ReasoningFailed; the
-        # message discriminates. See _rustdl_fallback for the decision.
-        plan = _rustdl_fallback(
-            exc, reasoner=version.reasoner,
-            saturation_only=bool(params.get("saturation_only")))
-        if plan == "raise":
-            raise
-        if plan == "km":
-            # Genuine rustdl crash (usually RDF/XML parsing). Retry once with km,
-            # which parses independently and is sound DL.
-            log.warning("reasoning_km_fallback", version_id=version_id, error=str(exc)[:200])
-            try:
-                classification = await _classify(params, reasoner="km")
-                km_fallback = True
-            except (TimeoutError, reasoning_client.ReasoningFailed) as km_exc:
-                # km also failed. A TIMEOUT is a scale problem no parser fixes, so
-                # give up (surface the original rustdl error). But a parse/validity
-                # failure means the ontology is non-conformant for BOTH Rust readers
-                # (horned-owl) — ROBOT's OWL-API loads it leniently (dropping the
-                # unparseable triples) and hands clean OWL back to rustdl, which then
-                # classifies it DL-complete. Last resort; if ROBOT also fails, surface
-                # the ORIGINAL rustdl error, not km's or ROBOT's.
-                if _km_fallback_next(km_exc) == "raise":
-                    raise exc
-                log.warning("reasoning_robot_fallback", version_id=version_id,
-                            error=str(km_exc)[:200])
-                try:
-                    classification = await _classify(params, reasoner="robot")
-                except (TimeoutError, reasoning_client.ReasoningFailed):
-                    raise exc
-                robot_fallback = True
-        else:  # plan == "el": a timeout -> EL saturation
-            log.warning("reasoning_el_fallback", version_id=version_id, error=str(exc)[:200])
-            params = {**params, "saturation_only": True}
-            classification = await _classify(params)  # may raise again -> genuine failure
-            el_fallback = True
-
-    # When we fell back to EL because the full tableau failed, EL saturation is sound
-    # but only COMPLETE for EL ontologies; rustdl flags a partial closure (per-pair /
-    # global timeout) via complete=False. Don't trade a timeout for a silently-partial
-    # hierarchy — fail so the job is visibly unclassified instead. (Scoped to the
-    # fallback so it can't flip an existing EL-profile result that already persisted.)
-    if el_fallback and classification.get("complete") is False:
-        raise reasoning_client.ReasoningFailed(
-            f"EL saturation fallback did not complete for {version_id} (partial result)")
-    if km_fallback and classification.get("complete") is False:
-        raise reasoning_client.ReasoningFailed(
-            f"km fallback did not complete for {version_id} (partial result)")
-    # ROBOT recovered the parse, but its inner reasoner (rustdl) can still return a
-    # partial closure on a large non-EL ontology (parse was only the first blocker,
-    # scale is the second). Don't persist a silently-partial hierarchy.
-    if robot_fallback and classification.get("complete") is False:
-        raise reasoning_client.ReasoningFailed(
-            f"robot fallback did not complete for {version_id} (partial result)")
+    classification, markers = await _classify_with_fallbacks(
+        _classify, reasoner=version.reasoner, params=params, version_id=version_id)
 
     # Record the input repairs the reasoner applied to parse this version
     # (stripped ontology-node types, injected class declarations, …) as version
     # metadata, so the fact that the published ontology was patched to reason is
     # visible to curators. {} = reasoned with nothing to repair. Flushed by the
     # mark_done commit below. Older reasoner builds omit `repairs` → {}.
-    version.reason_repairs = classification.get("repairs") or {}
-    # Surface when the full SROIQ tableau timed out and we fell back to EL saturation
-    # (sound, complete for EL ontologies, may under-classify a non-EL axiom) — so
-    # curators know this hierarchy came from EL closure, not the full reasoner.
-    if el_fallback:
-        version.reason_repairs = {**version.reason_repairs, "el_saturation": 1}
-    if km_fallback:
-        version.reason_repairs = {**version.reason_repairs, "km_fallback": 1}
-    # ROBOT lenient-parse recovery: the backend already records robot_lenient_parse
-    # / robot_dropped_triples in `repairs`; mark the fallback at top level too, so
-    # curators see this hierarchy came from an OWL-API-repaired parse.
-    if robot_fallback:
-        version.reason_repairs = {**version.reason_repairs, "robot_fallback": 1}
+    # The markers say which fallback produced the result, so curators can see that a
+    # hierarchy came from another reasoner, from EL closure, or from a repaired parse.
+    version.reason_repairs = {**(classification.get("repairs") or {}), **markers}
     # A partial result (e.g. rustdl's global timeout) is sound but misses links. Keep
     # it, visibly flagged: replacing it with EL saturation could lose non-EL links.
     if classification.get("complete") is False:
@@ -1871,7 +1908,7 @@ def compute_justification(
                     select(OntologyVersion).where(OntologyVersion.id == version_id)
                 )
                 version = version_result.scalar_one_or_none()
-                reasoner = version.reasoner if version else "rustdl"
+                reasoner = reasoning_client.classified_by(version) if version else "rustdl"
                 result = await reasoning_client.request_justification(
                     version_id, sub, sup, max_justifications, reasoner=reasoner
                 )

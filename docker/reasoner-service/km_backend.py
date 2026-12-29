@@ -30,7 +30,7 @@ from classifier import ClassificationResult
 _KM_BIN = shutil.which("km")
 
 
-def prepare_ofn_for_km(ntriples: str):
+def prepare_ofn_for_km(ntriples: str, version_id: str = ""):
     """N-Triples -> ``(ofn, repairs, store)``: the OWL functional syntax km reads,
     the repairs made on the way, and the loaded pyoxigraph store.
 
@@ -38,6 +38,7 @@ def prepare_ofn_for_km(ntriples: str):
     (incremental_km), so both see the same logical content.
     """
     import io
+    import logging
     import pyoxigraph
     import pyhornedowl
 
@@ -56,6 +57,18 @@ def prepare_ofn_for_km(ntriples: str):
     store = pyoxigraph.Store()
     store.bulk_load(io.BytesIO(ntriples.encode("utf-8")),
                     format=pyoxigraph.RdfFormat.N_TRIPLES)
+    # Make the graph readable for horned-owl. The rewrite of OWL 1 style class
+    # definitions comes first: the shared repairs then declare the classes it uses.
+    import input_repairs
+    import km_input_fix
+    repairs: dict = {}
+    expanded = km_input_fix.expand_named_class_expressions(store)
+    if expanded:
+        repairs["expanded_class_definitions"] = expanded
+    literals = km_input_fix.drop_annotation_data_literals(store)
+    if literals:
+        repairs["annotation_data_literals"] = literals
+    repairs.update(input_repairs.apply_input_repairs(store, "km", version_id))
     rdfxml = pyoxigraph.serialize(
         (q.triple for q in store.quads_for_pattern(None, None, None, None)),
         format=pyoxigraph.RdfFormat.RDF_XML,
@@ -82,7 +95,12 @@ def prepare_ofn_for_km(ntriples: str):
     # km #7, is gone.)
     ofn = pyhornedowl.open_ontology_from_string(
         owx, serialization="owx").save_to_string(serialization="ofn")
-    repairs: dict = {}
+    lost = km_input_fix.lost_definitions(store, ofn)
+    if lost:
+        logging.getLogger("reasoner-service").warning(
+            "km_lost_definitions version_id=%s count=%d first=%s",
+            version_id, len(lost), lost[:3])
+        repairs["km_lost_definitions"] = len(lost)
     if _injected:
         repairs["injected_km_declarations"] = len(_injected)
     if removed_imports:
@@ -126,7 +144,7 @@ class KmBackend:
         OWL_NOTHING = "http://www.w3.org/2002/07/owl#Nothing"
         t0 = time.monotonic()
 
-        ofn, repairs, store = prepare_ofn_for_km(ntriples)
+        ofn, repairs, store = prepare_ofn_for_km(ntriples, version_id)
 
         tmp = tempfile.mkdtemp()
         in_ofn = os.path.join(tmp, "in.ofn")
@@ -165,15 +183,17 @@ class KmBackend:
                 f"km classify failed (exit {proc.returncode}): {proc.stderr.strip()}")
 
         result = json.loads(proc.stdout)
-        complete = True
+        # The conversion lost definitions, so km's answer is sound but may miss links.
+        complete = "km_lost_definitions" not in repairs
         if lenient:
             # km lists each lenient rewrite, e.g. "ignored 3 axiom(s) outside
             # OWL 2 DL: ...", "accepted 1 unknown datatype occurrence(s) as free".
-            # An ignored axiom can hide entailments; the rest change no answer.
+            # An ignored axiom, rule or data assertion can hide entailments. Ignored
+            # annotations and the other rewrites change no answer.
             rewrites = [str(w) for w in result.get("lenient") or []]
             repairs["km_lenient_rewrites"] = max(len(rewrites), 1)
             ignored = sum(int(m.group(1)) for w in rewrites
-                          for m in [re.match(r"ignored (\d+) axiom\(s\)", w)] if m)
+                          for m in [re.match(r"ignored (\d+) (?!annotation)", w)] if m)
             if ignored:
                 repairs["km_lenient_ignored_axioms"] = ignored
                 complete = False
