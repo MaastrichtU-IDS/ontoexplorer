@@ -84,8 +84,9 @@ class Settings(BaseSettings):
     # redelivers it every visibility_timeout, forever. Give up on a redelivered job
     # once this many runs in a row were interrupted; a new request still runs.
     reason_max_interruptions: int = 2
-    # Reasoner selected for an ontology when the ingest request omits one.
-    default_reasoner: str = "rustdl"
+    # Reasoner selected for an ontology when the ingest request omits one. With km,
+    # rustdl takes over when km fails or gives an incomplete answer.
+    default_reasoner: str = "km"
 
     # Anthropic
     anthropic_api_key: str = ""

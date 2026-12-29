@@ -600,6 +600,12 @@ function OntologyMeta({ iri, version, lang, ownerDisplayName, ownerOrcid, resolv
                 {Object.entries(version.reason_repairs)
                   .map(([k, n]) => (k === 'el_saturation'
                     ? 'classified via EL saturation'
+                    : k === 'rustdl_fallback'
+                    ? 'classified by rustdl (km failed or gave an incomplete answer)'
+                    : k === 'km_fallback'
+                    ? 'classified by km (rustdl failed)'
+                    : k === 'robot_fallback'
+                    ? 'classified after a lenient parse by ROBOT'
                     : k === 'partial'
                     ? 'partial result (some inferred links missing)'
                     : k === 'consistency_undetermined'
@@ -988,6 +994,9 @@ function repairLabel(kind: string, count: number): string {
     dropped_property_axioms: ['mismatched property axiom dropped', 'mismatched property axioms dropped'],
     km_lenient_rewrites: ['non-OWL 2 DL input rewrite by km --lenient', 'non-OWL 2 DL input rewrites by km --lenient'],
     km_lenient_ignored_axioms: ['non-OWL 2 DL axiom ignored by km --lenient', 'non-OWL 2 DL axioms ignored by km --lenient'],
+    expanded_class_definitions: ['OWL 1 style class definition rewritten', 'OWL 1 style class definitions rewritten'],
+    annotation_data_literals: ['value of an annotation/data property read as annotation', 'values of annotation/data properties read as annotations'],
+    km_lost_definitions: ['class definition lost in conversion for km (answer may be incomplete)', 'class definitions lost in conversion for km (answer may be incomplete)'],
     km_dropped_axioms: ['axiom outside the fragment km handled (answer may be incomplete)', 'axioms outside the fragment km handled (answer may be incomplete)'],
   }
   const pair = map[kind]

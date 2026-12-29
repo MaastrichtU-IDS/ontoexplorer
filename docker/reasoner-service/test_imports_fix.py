@@ -47,3 +47,13 @@ def test_empty():
     out, removed = strip_imports("")
     assert removed == 0
     assert out == "\n"
+
+
+def test_unicode_line_separators_inside_a_literal_do_not_split_the_triple():
+    """U+2028, U+0085 and similar are legal inside an N-Triples literal, but
+    str.splitlines() splits at them."""
+    nt = (f"<http://ex/O> {IMPORTS_P} <http://ex/dep> .\n"
+          '<http://ex/A> <http://ex/note> "one\u2028two\x85three\x0bfour" .\n')
+    out, removed = strip_imports(nt)
+    assert removed == 1
+    assert out == '<http://ex/A> <http://ex/note> "one\u2028two\x85three\x0bfour" .\n'

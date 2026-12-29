@@ -281,7 +281,8 @@ class OntologyVersion(Base):
     # version detail so curators can see the ontology was patched to reason. Also
     # holds run markers: "partial" (result is missing links),
     # "consistency_undetermined" (the consistency check gave up),
-    # "all_unsatisfiable" (ontology probably inconsistent), "el_saturation", ….
+    # "all_unsatisfiable" (ontology probably inconsistent), and which fallback gave the
+    # result: "rustdl_fallback", "km_fallback", "robot_fallback", "el_saturation".
     reason_repairs: Mapped[dict | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -28,7 +28,9 @@ def strip_imports(ntriples: str) -> tuple[str, int]:
     per line, predicate is the middle term). Returns (filtered_nt, removed)."""
     kept: list[str] = []
     removed = 0
-    for line in ntriples.splitlines():
+    # Not splitlines(): that also splits at U+0085, U+2028 and other characters that
+    # may occur inside a literal, which cuts the triple in two.
+    for line in ntriples.removesuffix("\n").split("\n"):
         # predicate position: `<subject> <predicate> <object> .` — match the
         # imports IRI only as the predicate (space-delimited), never as object.
         parts = line.split(" ", 2)

@@ -42,6 +42,21 @@ def _elk_url(path: str) -> str:
 _KNOWN_REASONERS = {"rustdl", "konclude", "km"}
 
 
+def classified_by(version) -> str:
+    """The reasoner whose classification a version actually has.
+
+    ``version.reasoner`` is the one that was asked for; a fallback may have answered
+    instead. The reasoner-service stores results per reasoner, so anything that reads a
+    stored result has to ask for this one.
+    """
+    markers = version.reason_repairs or {}
+    for marker, reasoner in (("robot_fallback", "robot"), ("km_fallback", "km"),
+                             ("rustdl_fallback", "rustdl")):
+        if marker in markers:
+            return reasoner
+    return version.reasoner
+
+
 async def list_reasoners() -> list[dict]:
     """Return the reasoner-service /reasoners payload."""
     async with httpx.AsyncClient(timeout=10.0) as client:
