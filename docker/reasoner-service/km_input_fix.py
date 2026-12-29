@@ -14,8 +14,15 @@ _RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 
 _CLASS_EXPRESSIONS = ("intersectionOf", "unionOf", "complementOf", "oneOf")
 # A subject with one of these types is not a class.
-_NOT_A_CLASS = {_RDFS + "Datatype", _OWL + "DataRange", _OWL + "ObjectProperty",
-                _OWL + "DatatypeProperty", _OWL + "AnnotationProperty"}
+_NOT_A_CLASS = {
+    _RDFS + "Datatype", _OWL + "DataRange",
+    "http://www.w3.org/1999/02/22-rdf-syntax-ns#Property",
+    # The property characteristics too: some ontologies state only those.
+    *(_OWL + name for name in (
+        "ObjectProperty", "DatatypeProperty", "AnnotationProperty", "FunctionalProperty",
+        "InverseFunctionalProperty", "TransitiveProperty", "SymmetricProperty",
+        "AsymmetricProperty", "ReflexiveProperty", "IrreflexiveProperty")),
+}
 
 
 def _types(store, subject) -> set[str]:
@@ -53,28 +60,42 @@ def expand_named_class_expressions(store) -> int:
 
 
 def drop_annotation_data_literals(store) -> int:
-    """Drop the literal values of properties declared both as annotation and as data
-    property. In place; returns the number dropped.
+    """Drop literal values that are metadata but would be read as data. In place;
+    returns the number dropped. Two cases:
 
-    OWL 2 DL does not allow such a declaration, so the values have no defined reading.
-    The OWL API and rustdl read them as annotations, which have no logical meaning.
+    * The property is declared both as annotation and as data property. OWL 2 DL does
+      not allow that, so the values have no defined reading. The OWL API and rustdl
+      read them as annotations, which have no logical meaning.
+    * A data property describes an ontology itself, such as its dcterms:created date.
+      With several ontology nodes in the graph (merged imports), horned-owl takes one as
+      the header and reads the values of the others as data. Which one depends on the
+      order of the triples, so the answer for FaBiO changed between runs.
+
     Read as data, plain metadata contradicts the declared range and makes the whole
     ontology inconsistent.
     """
     import pyoxigraph as ox
 
     rdf_type = ox.NamedNode(_RDF_TYPE)
-    both = [q.subject for q in store.quads_for_pattern(
-                None, rdf_type, ox.NamedNode(_OWL + "AnnotationProperty"), None)
-            if isinstance(q.subject, ox.NamedNode)
-            and _OWL + "DatatypeProperty" in _types(store, q.subject)]
-    dropped = 0
-    for prop in both:
-        for quad in list(store.quads_for_pattern(None, prop, None, None)):
-            if isinstance(quad.object, ox.Literal):
-                store.remove(quad)
-                dropped += 1
-    return dropped
+
+    def typed(name: str) -> list:
+        return [q.subject for q in store.quads_for_pattern(
+                    None, rdf_type, ox.NamedNode(_OWL + name), None)]
+
+    metadata = []
+    for prop in typed("AnnotationProperty"):
+        if isinstance(prop, ox.NamedNode) and _OWL + "DatatypeProperty" in _types(store, prop):
+            metadata += store.quads_for_pattern(None, prop, None, None)
+    for ontology in typed("Ontology"):
+        # Also declared an individual: its values may be meant as data.
+        if _OWL + "NamedIndividual" in _types(store, ontology):
+            continue
+        metadata += [q for q in store.quads_for_pattern(ontology, None, None, None)
+                     if _OWL + "DatatypeProperty" in _types(store, q.predicate)]
+    literals = {q for q in metadata if isinstance(q.object, ox.Literal)}
+    for quad in literals:
+        store.remove(quad)
+    return len(literals)
 
 
 # One axiom per line, as horned-owl writes functional syntax. The defined class is an

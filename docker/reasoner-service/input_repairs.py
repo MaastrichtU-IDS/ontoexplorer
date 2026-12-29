@@ -2,8 +2,8 @@
 
 Published ontologies often contain triples that make horned-owl's strict RDF reader
 abort the whole parse. Each repair below works around one such pattern, on the
-pyoxigraph store, before the backend serializes it. rustdl and km share them, so a
-version that one of them can read, the other can read too.
+pyoxigraph store, before the backend serializes it. rustdl and km share them, so
+neither fails on a pattern that the other works around.
 """
 from __future__ import annotations
 

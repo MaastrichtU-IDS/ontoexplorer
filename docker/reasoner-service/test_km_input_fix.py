@@ -85,6 +85,14 @@ def test_owl1_definition_on_an_undeclared_class_is_readable():
     assert "EquivalentClasses(<http://ex/A> " in ofn
 
 
+@pytest.mark.parametrize("kind", ["TransitiveProperty", "FunctionalProperty"])
+def test_a_property_stated_only_by_its_characteristic_is_not_a_class(kind):
+    # http://purl.org/theatre#part_of_season
+    ttl = f":p a owl:{kind} ; owl:unionOf ( :A :B ) . :A a owl:Class . :B a owl:Class ."
+    assert km_input_fix.expand_named_class_expressions(_store(ttl)) == 0
+    _convert(ttl)
+
+
 def test_anonymous_expressions_and_datatypes_are_left_alone():
     store = _store("""
     :A a owl:Class ; owl:equivalentClass [ a owl:Class ; owl:unionOf ( :B :C ) ] .
@@ -108,6 +116,33 @@ def test_literals_of_annotation_and_data_properties_are_read_as_annotations():
     ofn, repairs = _convert(CODE)
     assert repairs["annotation_data_literals"] == 1
     assert "DataPropertyAssertion" not in ofn
+
+
+# FaBiO: two merged ontologies, each with a date that contradicts the declared range.
+ONTOLOGY_DATES = """
+:created a owl:DatatypeProperty ; rdfs:range xsd:dateTime .
+:o1 a owl:Ontology ; :created "2011-06-29" .
+:o2 a owl:Ontology ; :created "2012-01-01" .
+:A a owl:Class ; rdfs:subClassOf :B . :B a owl:Class ; rdfs:subClassOf :C . :C a owl:Class .
+:i a :A ; :created "2011-06-29T00:00:00"^^xsd:dateTime .
+"""
+
+
+def test_dates_of_an_ontology_are_not_read_as_data():
+    ofn, repairs = _convert(ONTOLOGY_DATES)
+    assert repairs["annotation_data_literals"] == 2
+    assert ofn.count("DataPropertyAssertion(") == 1  # the one on the individual stays
+
+
+def test_dates_of_an_ontology_do_not_make_it_inconsistent():
+    result = _classify(ONTOLOGY_DATES)
+    assert not result.inconsistent
+    assert result.superclasses[E + "A"] == [E + "C"]
+
+
+def test_values_of_an_ontology_that_is_also_an_individual_are_kept():
+    store = _store(ONTOLOGY_DATES + ":o1 a owl:NamedIndividual . :o2 a owl:NamedIndividual .")
+    assert km_input_fix.drop_annotation_data_literals(store) == 0
 
 
 def test_plain_data_property_values_are_kept():
