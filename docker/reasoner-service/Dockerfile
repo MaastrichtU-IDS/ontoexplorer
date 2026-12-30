@@ -66,6 +66,10 @@ RUN chmod +x /usr/local/bin/km
 # field (km_backend reads $KM_VERSION). Redeclared here so the runtime stage sees it.
 ARG KM_REV=v2.1.3
 ENV KM_VERSION=${KM_REV}
+# km keeps its working files in /dev/shm for inputs up to 4 MB. A container has
+# only 64 MB there by default; when it fills up, km declines the ontology with a
+# misleading "unsupported: DL-safe rules" message. Keep the files in /tmp.
+ENV KM_NO_MEMORY_RUN_DIR=1
 
 # ROBOT (OWL API) lenient-parse fallback: a JRE + the pinned robot.jar. ROBOT is
 # invoked ONLY when the native Rust readers (rustdl/km via horned-owl) reject an

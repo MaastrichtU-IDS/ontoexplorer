@@ -48,3 +48,10 @@ def test_pin_matches_across_images_and_ci(package):
     pins = {name: _pin(HERE / name, package)
             for name in ("Dockerfile", "Dockerfile.arm64", "requirements-test.txt")}
     assert len(set(pins.values())) == 1, pins
+
+
+@pytest.mark.parametrize("dockerfile", ["Dockerfile", "Dockerfile.arm64"])
+def test_dockerfile_keeps_km_working_files_off_shared_memory(dockerfile):
+    """km fills a container's 64 MB /dev/shm on some small ontologies and then
+    declines them as if their rules were unsupported (orcs needs 100 MB)."""
+    assert re.search(r"^ENV KM_NO_MEMORY_RUN_DIR=1$", (HERE / dockerfile).read_text(), re.M)
