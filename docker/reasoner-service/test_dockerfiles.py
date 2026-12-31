@@ -55,3 +55,16 @@ def test_dockerfile_keeps_km_working_files_off_shared_memory(dockerfile):
     """km fills a container's 64 MB /dev/shm on some small ontologies and then
     declines them as if their rules were unsupported (orcs needs 100 MB)."""
     assert re.search(r"^ENV KM_NO_MEMORY_RUN_DIR=1$", (HERE / dockerfile).read_text(), re.M)
+
+
+@pytest.mark.parametrize("dockerfile", ["Dockerfile", "Dockerfile.arm64"])
+def test_dockerfile_keeps_km_large_ontology_method_off(dockerfile):
+    """km 2.1.5's second method for large ontologies can need more memory than
+    the reasoner pod has."""
+    assert re.search(r"^ENV KM_HORN_CONTEXTS=0 KM_LARGE=0$", (HERE / dockerfile).read_text(), re.M)
+
+
+def test_km_revision_matches_across_images():
+    revs = {rev for name in ("Dockerfile", "Dockerfile.arm64")
+            for rev in re.findall(r"^ARG KM_REV=(\S+)$", (HERE / name).read_text(), re.M)}
+    assert len(revs) == 1, revs
