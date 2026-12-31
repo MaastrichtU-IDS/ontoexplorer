@@ -18,7 +18,7 @@
 
 # --- km-build: compile kobayashi-marust's `km` binary (Rust) ---
 FROM rust:1-slim-bookworm AS km-build
-ARG KM_REV=v2.1.3
+ARG KM_REV=v2.1.5
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 RUN git clone https://github.com/bio-ontology-research-group/kobayashi-marust.git /src \
@@ -64,12 +64,15 @@ COPY --from=km-build /km /usr/local/bin/km
 RUN chmod +x /usr/local/bin/km
 # km has no runtime --version, so bake the build rev in for the /reasoners version
 # field (km_backend reads $KM_VERSION). Redeclared here so the runtime stage sees it.
-ARG KM_REV=v2.1.3
+ARG KM_REV=v2.1.5
 ENV KM_VERSION=${KM_REV}
 # km keeps its working files in /dev/shm for inputs up to 4 MB. A container has
 # only 64 MB there by default; when it fills up, km declines the ontology with a
 # misleading "unsupported: DL-safe rules" message. Keep the files in /tmp.
 ENV KM_NO_MEMORY_RUN_DIR=1
+# km 2.1.5 can restart a large ontology with a second method that peaked at 52 GB
+# in its own release notes, above the 48 GB limit of our reasoner pod. Keep it off.
+ENV KM_HORN_CONTEXTS=0 KM_LARGE=0
 
 # ROBOT (OWL API) lenient-parse fallback: a JRE + the pinned robot.jar. ROBOT is
 # invoked ONLY when the native Rust readers (rustdl/km via horned-owl) reject an
