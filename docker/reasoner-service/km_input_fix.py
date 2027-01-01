@@ -6,6 +6,7 @@ only partly seen. rustdl reads both patterns below itself.
 """
 from __future__ import annotations
 
+import io
 import re
 
 _OWL = "http://www.w3.org/2002/07/owl#"
@@ -142,3 +143,31 @@ def lost_definitions(store, ofn: str) -> list[tuple[str, str]]:
     # Datatype definitions use owl:equivalentClass too, and are written differently.
     return sorted(pair for pair in stated - found
                   if not _types(store, ox.NamedNode(pair[0])) & _NOT_A_CLASS)
+
+
+def individuals_first(ofn: str) -> str:
+    """Move the ``ClassAssertion`` axioms in front of the other axioms.
+
+    The order of axioms has no meaning in OWL, but km 2.1.5 never finishes on
+    ito-ontology when they come last, as horned-owl writes them, and takes seconds
+    when they come first (kobayashi-marust #16). Expects horned-owl's layout: one
+    indented statement per line, where only a literal can span several lines.
+    """
+    if "\n    ClassAssertion(" not in ofn:
+        return ofn
+    head: list[str] = []
+    assertions: list[str] = []
+    rest: list[str] = []
+    target, in_literal = head, False
+    for line in io.StringIO(ofn, newline="\n"):
+        if not in_literal:
+            if line.startswith("    ClassAssertion("):
+                target = assertions
+            elif line.startswith(("    Declaration(", "Ontology(", "Prefix(")):
+                target = head
+            else:
+                target = rest
+        target.append(line)
+        if '"' in line and re.sub(r"\\.", "", line.rstrip("\n")).count('"') % 2:
+            in_literal = not in_literal
+    return "".join(head + assertions + rest)
