@@ -229,3 +229,31 @@ def test_km_reads_an_ontology_that_needs_the_input_repairs():
     ofn, repairs = _convert(NEEDS_REPAIR)
     assert repairs["stripped_ontology_types"] == 1
     assert "EquivalentClasses(" in ofn
+
+
+# ── order of the axioms ────────────────────────────────────────────────────────
+
+def _statements(ofn):
+    return [ln.strip().split("(")[0] for ln in ofn.splitlines() if ln.startswith("    ")]
+
+
+def test_class_assertions_come_before_the_other_axioms():
+    """km 2.1.5 never finishes on ito-ontology when they come last (km #16)."""
+    ofn, _repairs = _convert(":o a owl:Ontology . :A a owl:Class ; rdfs:subClassOf :B . :B a owl:Class ."
+                             " :i a owl:NamedIndividual, :A . :j a owl:NamedIndividual, :B .")
+    assert _statements(ofn) == ["Declaration"] * 4 + ["ClassAssertion"] * 2 + ["SubClassOf"]
+
+
+def test_reordering_keeps_every_statement_whole():
+    """A literal can span lines and contain text that looks like a statement."""
+    literal = 'DataPropertyAssertion(<e:d> <e:i> "a \\"b\\" \\\\\n    ClassAssertion(<e:X> <e:y>)\nc\u2028d\re")\n'
+    ofn = ("Ontology(<e:o>\n    Declaration(Class(<e:A>))\n    SubClassOf(<e:A> <e:B>)\n    "
+           + literal + "    ClassAssertion(<e:A> <e:i>)\n)\n")
+    assert km_input_fix.individuals_first(ofn) == (
+        "Ontology(<e:o>\n    Declaration(Class(<e:A>))\n    ClassAssertion(<e:A> <e:i>)\n"
+        "    SubClassOf(<e:A> <e:B>)\n    " + literal + ")\n")
+
+
+def test_an_ontology_without_individuals_is_unchanged():
+    ofn = "Ontology(<e:o>\n    Declaration(Class(<e:A>))\n    SubClassOf(<e:A> <e:B>)\n)\n"
+    assert km_input_fix.individuals_first(ofn) is ofn

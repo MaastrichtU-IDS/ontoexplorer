@@ -101,6 +101,7 @@ def prepare_ofn_for_km(ntriples: str, version_id: str = ""):
             "km_lost_definitions version_id=%s count=%d first=%s",
             version_id, len(lost), lost[:3])
         repairs["km_lost_definitions"] = len(lost)
+    ofn = km_input_fix.individuals_first(ofn)
     if _injected:
         repairs["injected_km_declarations"] = len(_injected)
     if removed_imports:
