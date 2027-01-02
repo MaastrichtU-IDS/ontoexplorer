@@ -4109,12 +4109,16 @@ async def inferred_children(
     cls: str = Query(_OWL_THING, description="Parent class IRI; defaults to owl:Thing for root"),
     lang: str | None = Query(None, description="Preferred BCP-47 language tag for labels"),
     hide_obsolete: bool = Query(True, description="Exclude owl:deprecated terms"),
+    limit: int = Query(2000, ge=1, le=2000, description="Classes per page"),
+    offset: int = Query(0, ge=0, description="Classes to skip"),
     db: AsyncSession = Depends(get_db),
 ):
     """Return direct inferred subclasses from ELK with labels resolved from the Redis index.
 
     Uses the full cached classification result so a single ELK call covers all nodes.
     Root request (cls=owl:Thing) returns classes with no direct inferred superclass.
+    `has_more` says whether there are classes after this page. The first root page also
+    carries owl:Nothing when a class is unsatisfiable; it does not count towards `limit`.
     """
     import json as _json
     version = await _get_version_or_404(db, ontology_id, version_id)
@@ -4130,20 +4134,20 @@ async def inferred_children(
     )
     if await has_materialised_inferred(db, version_id):
         if cls == _OWL_THING:
-            terms = await fetch_inferred_roots(
-                db, version_id, hide_obsolete=hide_obsolete, limit=2000, offset=0,
+            terms, has_more = await fetch_inferred_roots(
+                db, version_id, hide_obsolete=hide_obsolete, limit=limit, offset=offset,
                 lang=lang)
         else:
-            terms = await fetch_inferred_children(
+            terms, has_more = await fetch_inferred_children(
                 db, version_id, cls, hide_obsolete=hide_obsolete,
-                limit=2000, offset=0, lang=lang)
-        return {"terms": terms, "reasoning_available": True}
+                limit=limit, offset=offset, lang=lang)
+        return {"terms": terms, "has_more": has_more, "reasoning_available": True}
 
     try:
         classification = await get_classification(
             version_id, reasoner=classified_by(version))
     except Exception:
-        return {"terms": [], "reasoning_available": False}
+        return {"terms": [], "has_more": False, "reasoning_available": False}
 
     # Prefetch the version's entities from entity_index (#242 Stage 2) so the
     # threaded _compute() resolves the class set, deprecated set, and labels
@@ -4211,14 +4215,15 @@ async def inferred_children(
         nothing_children = children_of.get(_OWL_NOTHING, set())
 
         if cls == _OWL_THING:
-            roots = sorted(c for c in all_classes if not _direct_parents(c))
-            if nothing_children:
-                roots = [_OWL_NOTHING] + roots
-            child_iris = roots
+            child_iris = sorted(c for c in all_classes if not _direct_parents(c))
         elif cls == _OWL_NOTHING:
             child_iris = sorted(nothing_children)
         else:
             child_iris = sorted(children_of.get(cls, []))
+        has_more = len(child_iris) > offset + limit
+        child_iris = child_iris[offset:offset + limit]
+        if cls == _OWL_THING and offset == 0 and nothing_children:
+            child_iris = [_OWL_NOTHING] + child_iris
 
         # Labels come from the entity_index prefetch above (#242 Stage 2).
         details_list = [_detail_map.get(iri, {}) for iri in child_iris]
@@ -4258,7 +4263,7 @@ async def inferred_children(
                 term["unsat_children_count"] = len(nothing_children)
             terms.append(term)
 
-        return {"terms": terms, "reasoning_available": True}
+        return {"terms": terms, "has_more": has_more, "reasoning_available": True}
 
     return await asyncio.to_thread(_compute)
 

@@ -1753,11 +1753,11 @@ export const api = {
       request<AutocompleteResponse>(
         `/ontologies/${oid}/autocomplete?q=${encodeURIComponent(q)}&cursor=${cursor}`
       ),
-    inferredChildren: (oid: string, vid: string, cls = 'http://www.w3.org/2002/07/owl#Thing', lang?: string | null, hideObsolete = true) => {
-      const params = new URLSearchParams({ cls })
+    inferredChildren: (oid: string, vid: string, cls = 'http://www.w3.org/2002/07/owl#Thing', lang?: string | null, hideObsolete = true, limit = 1000, offset = 0) => {
+      const params = new URLSearchParams({ cls, limit: String(limit), offset: String(offset) })
       if (lang) params.set('lang', lang)
       if (!hideObsolete) params.set('hide_obsolete', 'false')
-      return request<{ terms: Term[]; reasoning_available: boolean }>(
+      return request<{ terms: Term[]; has_more: boolean; reasoning_available: boolean }>(
         `/ontologies/${oid}/${vid}/inferred-children?${params}`
       )
     },
