@@ -1561,23 +1561,21 @@ def index_ontology(self, version_id: str, ontology_id: str = "") -> dict:
 
         # Mirror the asserted hierarchy so the navigation tree is served from
         # SQL rather than re-deriving roots from the whole graph on every cache
-        # miss. Runs before entity_index so the child set can be written there
-        # as is_root. Best-effort: list_terms falls back to SPARQL for any
+        # miss. Runs before entity_index so the top-level entities can be marked
+        # there as is_root. Best-effort: list_terms falls back to SPARQL for any
         # version with no edge rows.
-        _non_roots: set[str] | None = None
+        _edges: list[tuple[str, str, str]] | None = None
         try:
             import time as _t
             from ontoexplorer.clients.oxigraph import get_store, graph_iri
             from ontoexplorer.database import make_celery_db_session as _mk
             from ontoexplorer.modules.hierarchy.edges import (
                 extract_edges,
-                non_root_iris,
                 replace_edges,
             )
 
             _t0 = _t.monotonic()
             _edges = extract_edges(get_store(), graph_iri(ontology_id, version_id))
-            _non_roots = non_root_iris(_edges)
 
             async def _store_edges():
                 async with _mk()() as _db:
@@ -1604,7 +1602,7 @@ def index_ontology(self, version_id: str, ontology_id: str = "") -> dict:
                 # (#242 Workstream B) instead of pg_indexer re-reading the Redis
                 # hashes/sets — same records, so the rows are identical.
                 pg_rows = populate_entity_index_sync(
-                    version_id, ontology_id, _non_roots,
+                    version_id, ontology_id, _edges,
                     entities_in=stats.entities,
                     deprecated_in=stats.deprecated,
                     individuals_in=stats.individuals)

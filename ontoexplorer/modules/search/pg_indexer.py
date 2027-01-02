@@ -15,6 +15,7 @@ import re
 from sqlalchemy import insert, text
 
 from ontoexplorer.models.db import EntityIndex
+from ontoexplorer.modules.hierarchy.edges import root_iris
 from ontoexplorer.modules.search.lang import canonical_lang
 from ontoexplorer.modules.search.indexer import normalise_label
 
@@ -85,7 +86,7 @@ def _build_search_text(entity: dict) -> str:
 
 async def populate_entity_index(
     session, version_id: str, ontology_id: str,
-    non_roots: set[str] | None = None,
+    edges: list[tuple[str, str, str]] | None = None,
     *,
     entities_in: dict,
     deprecated_in: set,
@@ -104,10 +105,10 @@ async def populate_entity_index(
     deprecated = deprecated_in
     individuals = individuals_in
 
-    # Entities that appear as a child in either hierarchy. Anything else is a
-    # root; storing that here avoids an anti-join the planner handles badly.
-    # None means "hierarchy not extracted", in which case no root is claimed.
-    non_roots = non_roots if non_roots is not None else set()
+    # Stored so that the tree can filter on a flag: the anti-join against the edges
+    # is one the planner handles badly. Without edges, everything is a root.
+    roots = root_iris(edges or (), {
+        iri: entity.get("type", "class") for iri, entity in entities_in.items() if entity})
 
     def _iter_entities():
         yield from entities_in.items()
@@ -172,7 +173,7 @@ async def populate_entity_index(
             "source": entity.get("source") or None,
             "search_text": search_text,
             "deprecated": iri in deprecated,
-            "is_root": iri not in non_roots,
+            "is_root": iri in roots,
             "is_individual": iri in individuals,
             "labels": labels_by_lang,
             "primary_lang": primary_lang,
@@ -202,7 +203,8 @@ async def populate_entity_index(
 
 
 def populate_entity_index_sync(
-    version_id: str, ontology_id: str, non_roots: set[str] | None = None,
+    version_id: str, ontology_id: str,
+    edges: list[tuple[str, str, str]] | None = None,
     *,
     entities_in: dict,
     deprecated_in: set,
@@ -216,7 +218,7 @@ def populate_entity_index_sync(
     async def _run() -> int:
         async with make_celery_db_session()() as session:
             return await populate_entity_index(
-                session, version_id, ontology_id, non_roots,
+                session, version_id, ontology_id, edges,
                 entities_in=entities_in, deprecated_in=deprecated_in,
                 individuals_in=individuals_in)
 
