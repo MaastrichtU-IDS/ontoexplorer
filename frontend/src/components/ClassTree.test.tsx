@@ -23,9 +23,9 @@ vi.mock('../hooks/useClassTree', () => ({
   },
 }))
 
-const h = vi.hoisted(() => ({ inferred: { terms: [], reasoning_available: true } as any }))
+const h = vi.hoisted(() => ({ inferred: { terms: [], reasoning_available: true } as any, paging: {} as any }))
 vi.mock('../hooks/useInferredTree', () => ({
-  useInferredTreeNodes: () => ({ data: h.inferred, isLoading: false }),
+  useInferredTreeNodes: () => ({ data: h.inferred, isLoading: false, ...h.paging }),
 }))
 
 function wrap(ui: React.ReactElement) {
@@ -85,4 +85,24 @@ test('selected node has accent color', () => {
   // The row is the parent div with the data-iri attribute.
   const row = (node.closest('[data-iri]') as HTMLElement) ?? node
   expect(row.style.color).toBe('var(--accent)')
+})
+
+test('an incomplete level ends with a button that loads more', () => {
+  const fetchNextPage = vi.fn()
+  h.inferred = { terms: rootTerms, reasoning_available: true }
+  h.paging = { hasNextPage: true, isFetchingNextPage: false, fetchNextPage }
+  const tree = <ClassTree ontologyId="go" versionId="v1" selectedIri={null} onSelect={() => {}} mode="inferred" />
+  const { unmount } = wrap(tree)
+  const button = screen.getByRole('button', { name: 'Show more (first 3 shown)' })
+  fireEvent.click(button)
+  expect(fetchNextPage).toHaveBeenCalledTimes(1)
+  // The tree's own Enter handling must not swallow the button's.
+  expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true)
+  unmount()
+
+  h.paging = { hasNextPage: false }
+  wrap(tree)
+  expect(screen.queryByRole('button', { name: /Show more/ })).toBeNull()
+  h.inferred = { terms: [], reasoning_available: true }
+  h.paging = {}
 })
