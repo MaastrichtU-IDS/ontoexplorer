@@ -70,27 +70,44 @@ def extract_edges(store, graph: str) -> list[tuple[str, str, str]]:
     Synthetic top parents are dropped (owl:Thing for classes, owl:topObjectProperty
     and owl:topDataProperty for properties): the tree never displays these nodes,
     so keeping the edges would mark every top-level entity as having a parent and
-    strand it below a node with no roots to reach it.
+    strand it below a node with no roots to reach it. An entity stated to be below
+    itself is dropped too: that says nothing about its position.
     """
     edges: list[tuple[str, str, str]] = []
     for predicate, kind in (("rdfs:subClassOf", CLASS_KIND),
                             ("rdfs:subPropertyOf", PROPERTY_KIND)):
         for row in store.query(_EDGE_QUERY.format(graph=graph, predicate=predicate)):
             parent = row["parent"].value
-            if _is_synthetic_top_parent(parent):
+            child = row["child"].value
+            if child == parent or _is_synthetic_top_parent(parent):
                 continue
-            edges.append((row["child"].value, parent, kind))
+            edges.append((child, parent, kind))
     return edges
 
 
-def non_root_iris(edges) -> set[str]:
-    """Every entity that appears as a child, in either hierarchy.
+def root_iris(edges, types: dict[str, str]) -> set[str]:
+    """Which entities belong at the top of the asserted trees.
 
-    An entity belongs to exactly one hierarchy, so pooling the two child sets
-    is unambiguous: whatever is not in here has no parent and is a root.
+    `types` maps every indexed entity to its type. Each type has its own tree, so only
+    a parent of the same type counts, and these are roots:
+      * an entity without such a parent. A parent that the ontology only refers to,
+        such as a class of an ontology that is not imported, is never displayed, and
+        whatever is below it would be hidden.
+      * every member of a loop (entities stated to be below each other) that nothing
+        outside the loop is above. Nothing else leads to them.
+
     Indexing writes this to entity_index.is_root.
     """
-    return {child for child, _parent, _kind in edges}
+    parents_of: dict[str, list[str]] = {iri: [] for iri in types}
+    for child, parent, kind in edges:
+        child_type = types.get(child)
+        if (child != parent and child_type is not None and types.get(parent) == child_type
+                and _edge_kind(child_type) == kind):
+            parents_of[child].append(parent)
+    roots = {iri for iri, parents in parents_of.items() if not parents}
+    for loop in _top_loops(parents_of):
+        roots.update(loop)
+    return roots
 
 
 async def replace_edges(

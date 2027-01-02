@@ -29,6 +29,7 @@ from ontoexplorer.modules.hierarchy.edges import (
     fetch_roots,
     has_materialised_hierarchy,
     replace_edges,
+    root_iris,
 )
 
 OWL_THING = "http://www.w3.org/2002/07/owl#Thing"
@@ -61,15 +62,14 @@ async def _seed_version(db, version_id, entities, edges):
     Keeps the fixtures honest: is_root is a stored flag, so a test that sets it
     by hand can easily assert something the indexer would never write.
     """
-    from ontoexplorer.modules.hierarchy.edges import non_root_iris
-    non_roots = non_root_iris(edges)
+    roots = root_iris(edges, {e["iri"]: e.get("type", "class") for e in entities})
     for spec in entities:
         iri = spec["iri"]
         await _seed_entity(
             db, version_id, iri, spec["label"],
             type_=spec.get("type", "class"),
             deprecated=spec.get("deprecated", False),
-            is_root=iri not in non_roots,
+            is_root=iri in roots,
         )
     await replace_edges(db, version_id, edges)
 
@@ -432,15 +432,56 @@ async def test_roots_read_the_precomputed_flag_not_an_anti_join(db_session):
     assert [r["label"] for r in roots] == ["Flagged"]
 
 
-def test_compute_non_roots_splits_by_hierarchy():
-    """An entity is a root relative to its own hierarchy, so the child sets of
-    the class and property trees are pooled — an entity is in exactly one."""
-    from ontoexplorer.modules.hierarchy.edges import non_root_iris
-    edges = [
-        ("http://x/B", "http://x/A", CLASS_KIND),
-        ("http://x/q", "http://x/p", PROPERTY_KIND),
-    ]
-    assert non_root_iris(edges) == {"http://x/B", "http://x/q"}
+C, OP, DP = "class", "object_property", "data_property"
+
+
+@pytest.mark.parametrize("edges, types, roots", [
+    # Each hierarchy has its own roots.
+    ([("B", "A", CLASS_KIND), ("q", "p", PROPERTY_KIND)],
+     {"A": C, "B": C, "p": OP, "q": OP}, {"A", "p"}),
+    # The only parent is not in the ontology: it is never displayed.
+    ([("A", "ext", CLASS_KIND), ("B", "A", CLASS_KIND)], {"A": C, "B": C}, {"A"}),
+    # A parent outside the ontology next to one inside it changes nothing.
+    ([("B", "ext", CLASS_KIND), ("B", "A", CLASS_KIND)], {"A": C, "B": C}, {"A"}),
+    # A parent in another tree, or an edge of the other hierarchy, does not count.
+    ([("q", "p", PROPERTY_KIND)], {"p": DP, "q": OP}, {"p", "q"}),
+    ([("B", "A", PROPERTY_KIND)], {"A": C, "B": C}, {"A", "B"}),
+    # Stated to be below itself.
+    ([("A", "A", CLASS_KIND), ("B", "A", CLASS_KIND)], {"A": C, "B": C}, {"A"}),
+    # A loop that nothing else is above, with a class below it.
+    ([("A", "B", CLASS_KIND), ("B", "A", CLASS_KIND), ("D", "A", CLASS_KIND)],
+     {"A": C, "B": C, "D": C}, {"A", "B"}),
+    # The same loop below another class is reachable from there.
+    ([("A", "B", CLASS_KIND), ("B", "A", CLASS_KIND), ("B", "T", CLASS_KIND)],
+     {"A": C, "B": C, "T": C}, {"T"}),
+    # The loop's only outside parent is not in the ontology.
+    ([("A", "B", CLASS_KIND), ("B", "A", CLASS_KIND), ("B", "ext", CLASS_KIND)],
+     {"A": C, "B": C}, {"A", "B"}),
+])
+def test_root_iris(edges, types, roots):
+    assert root_iris(edges, types) == roots
+
+
+def test_extract_drops_an_entity_below_itself():
+    store = FakeStore(sub_class=[("http://x/A", "http://x/A"), ("http://x/B", "http://x/A")],
+                      sub_prop=[])
+    assert extract_edges(store, "urn:g") == [("http://x/B", "http://x/A", CLASS_KIND)]
+
+
+@pytest.mark.anyio
+async def test_indexing_marks_the_roots(db_session):
+    """The writer passes edges and types through: a class under an unknown parent is
+    listed at the top, its child is not."""
+    from ontoexplorer.modules.search.pg_indexer import populate_entity_index
+    v = "v-indexed"
+    edges = [("http://x/A", "http://ext/P", CLASS_KIND), ("http://x/B", "http://x/A", CLASS_KIND)]
+    await populate_entity_index(
+        db_session, v, "o1", edges,
+        entities_in={f"http://x/{n}": {"type": "class", "label": n, "short": n} for n in "AB"},
+        deprecated_in=set(), individuals_in=set())
+    await replace_edges(db_session, v, edges)
+    roots = await fetch_roots(db_session, v, "class", hide_obsolete=True, limit=50, offset=0)
+    assert [(r["label"], r["has_children"]) for r in roots] == [("A", True)]
 
 
 # ── kind ownership ────────────────────────────────────────────────────────────

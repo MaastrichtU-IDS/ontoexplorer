@@ -41,7 +41,12 @@ function TreeNode({ ontologyId, versionId, term, depth, nodeKey, selectedIri, fo
       staleTime: 60_000,
     })
   }
-  const shouldExpand = expandSet.has(term.iri)
+  // Classes stated to be below each other lead back to themselves. Such a row is not
+  // expandable: "expand all" would never end.
+  const repeated = nodeKey.split('\x1f').slice(0, -1).includes(term.iri)
+  const shouldExpand = !repeated && expandSet.has(term.iri)
+  // has_children undefined means unknown (e.g. root before first load) — show toggle optimistically
+  const canExpand = !repeated && term.has_children !== false
   const [expanded, setExpanded] = useState(shouldExpand)
 
   // When a new reveal path arrives, force-expand ancestors
@@ -50,7 +55,7 @@ function TreeNode({ ontologyId, versionId, term, depth, nodeKey, selectedIri, fo
   }, [shouldExpand])
 
   // Respond to expand/collapse all signals
-  useEffect(() => { if (expandSignal > 0 && term.has_children !== false) setExpanded(true) }, [expandSignal])
+  useEffect(() => { if (expandSignal > 0 && canExpand) setExpanded(true) }, [expandSignal])
   useEffect(() => { if (collapseSignal > 0) setExpanded(false) }, [collapseSignal])
 
   const asserted = useClassTreeNodes(
@@ -78,8 +83,6 @@ function TreeNode({ ontologyId, versionId, term, depth, nodeKey, selectedIri, fo
   const isUnsat = term.is_unsatisfiable === true
   const isNothing = term.iri === 'http://www.w3.org/2002/07/owl#Nothing'
   const label = term.label ?? term.iri.split(/[#/]/).pop() ?? term.iri
-  // has_children undefined means unknown (e.g. root before first load) — show toggle optimistically
-  const canExpand = term.has_children !== false
 
   function handleToggle(e: React.MouseEvent) {
     e.stopPropagation()

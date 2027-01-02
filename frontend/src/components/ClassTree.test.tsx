@@ -5,7 +5,7 @@ import ClassTree from './ClassTree'
 // A, B expandable; C a leaf root. A and B share the SAME child D — so D appears
 // on two rows (a DAG, as in the inferred tree). This is what broke IRI-indexed
 // keyboard nav.
-const rootTerms = [
+const rootTerms: { iri: string; label: string; has_children?: boolean }[] = [
   { iri: 'http://ex.org/A', label: 'Term A' },
   { iri: 'http://ex.org/B', label: 'Term B' },
   { iri: 'http://ex.org/C', label: 'Term C', has_children: false },
@@ -14,6 +14,9 @@ const childTerms = [{ iri: 'http://ex.org/A1', label: 'Term A1' }]
 const childrenOf: Record<string, { iri: string; label: string; has_children: boolean }[]> = {
   'http://ex.org/A': [{ iri: 'http://ex.org/D', label: 'Term D', has_children: false }],
   'http://ex.org/B': [{ iri: 'http://ex.org/D', label: 'Term D', has_children: false }],
+  // X and Y are stated to be below each other.
+  'http://ex.org/X': [{ iri: 'http://ex.org/Y', label: 'Term Y', has_children: true }],
+  'http://ex.org/Y': [{ iri: 'http://ex.org/X', label: 'Term X', has_children: true }],
 }
 
 vi.mock('../hooks/useClassTree', () => ({
@@ -85,4 +88,16 @@ test('selected node has accent color', () => {
   // The row is the parent div with the data-iri attribute.
   const row = (node.closest('[data-iri]') as HTMLElement) ?? node
   expect(row.style.color).toBe('var(--accent)')
+})
+
+test('"expand all" stops where a class leads back to itself', () => {
+  const loop = [{ iri: 'http://ex.org/X', label: 'Term X', has_children: true }]
+  rootTerms.push(...loop)
+  const { container } = wrap(
+    <ClassTree ontologyId="go" versionId="v1" selectedIri={null} onSelect={() => {}} expandSignal={1} />,
+  )
+  const rows = Array.from(container.querySelectorAll('[data-iri="http://ex.org/X"]')) as HTMLElement[]
+  rootTerms.pop()
+  expect(container.querySelectorAll('[data-iri="http://ex.org/Y"]')).toHaveLength(1)
+  expect(rows.map(r => r.dataset.expandable)).toEqual(['true', 'false'])
 })
