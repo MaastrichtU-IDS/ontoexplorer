@@ -591,10 +591,20 @@ class InferredParents:
                            for q in candidates if q != p)]
 
     def of(self, cls: str) -> list[str]:
-        if cls in self._direct:
-            return [p for p in self._direct[cls] if p != _OWL_THING]
-        return self.nearest([p for p in self._all.get(cls, [])
-                             if p != _OWL_THING and not self.is_below(p, cls)])
+        # owl:Thing says nothing about the position, so a class stated only under it
+        # is placed by what was inferred.
+        stated = [p for p in self._direct.get(cls, ()) if p != _OWL_THING]
+        return stated or self.nearest_inferred(cls)
+
+    def nearest_inferred(self, cls: str, among=None) -> list[str]:
+        """Nearest inferred superclasses of `cls`, only those in `among` if given."""
+        found = self.nearest([p for p in self._all.get(cls, ())
+                              if p != _OWL_THING and (among is None or p in among)
+                              and not self.is_below(p, cls)])
+        # `nearest` sees inferred links only; drop what is above through a stated one.
+        return [p for p in found
+                if not any(self.is_below(q, p) and not self.is_below(p, q)
+                           for q in found if q != p)]
 
 
 def reduce_direct_inferred(
@@ -665,11 +675,13 @@ def reduce_direct_inferred(
                     lifted.add(p)
                 else:
                     lifted.update(
-                        a for a in superclasses.get(p, [])
+                        a for a in (*superclasses.get(p, ()), *direct_superclasses.get(p, ()))
                         if a != _OWL_THING and a != cls and a in declared_classes
                         and not inferred_parents.is_below(a, cls)
                     )
-            parents = inferred_parents.nearest(lifted)
+            # External parents that lead nowhere must not hide an inferred parent.
+            parents = (inferred_parents.nearest(lifted)
+                       or inferred_parents.nearest_inferred(cls, among=declared_classes))
 
         if cls in unsat and _OWL_NOTHING not in parents:
             parents.append(_OWL_NOTHING)
