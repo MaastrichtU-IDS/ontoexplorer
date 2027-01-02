@@ -264,8 +264,8 @@ async def test_inferred_children_come_back_with_labels_and_expandability(db_sess
         ("http://x/D", "http://x/B", INFERRED_KIND),
     ], kinds=(INFERRED_KIND,))
 
-    kids = await fetch_inferred_children(db_session, v, "http://x/A",
-                                         hide_obsolete=True, limit=50, offset=0)
+    kids, _ = await fetch_inferred_children(db_session, v, "http://x/A",
+                                            hide_obsolete=True, limit=50, offset=0)
     assert [k["iri"] for k in kids] == ["http://x/B", "http://x/C"]
     assert [k["has_children"] for k in kids] == [True, False]
 
@@ -281,8 +281,8 @@ async def test_inferred_children_hide_obsolete(db_session):
         ("http://x/old", "http://x/A", INFERRED_KIND),
     ], kinds=(INFERRED_KIND,))
 
-    kids = await fetch_inferred_children(db_session, v, "http://x/A",
-                                         hide_obsolete=True, limit=50, offset=0)
+    kids, _ = await fetch_inferred_children(db_session, v, "http://x/A",
+                                            hide_obsolete=True, limit=50, offset=0)
     assert [k["label"] for k in kids] == ["Ok"]
 
 
@@ -295,8 +295,8 @@ async def test_inferred_roots_read_the_stored_set(db_session):
                         kinds=(INFERRED_KIND,))
     await replace_inferred_roots(db_session, v, {"http://x/A"})
 
-    roots = await fetch_inferred_roots(db_session, v, hide_obsolete=True,
-                                       limit=50, offset=0)
+    roots, _ = await fetch_inferred_roots(db_session, v, hide_obsolete=True,
+                                          limit=50, offset=0)
     assert [r["label"] for r in roots] == ["Alpha"]
     assert roots[0]["has_children"] is True
 
@@ -312,8 +312,8 @@ async def test_owl_nothing_leads_the_roots_when_anything_is_unsatisfiable(db_ses
                         kinds=(INFERRED_KIND,))
     await replace_inferred_roots(db_session, v, {"http://x/Ok"})
 
-    roots = await fetch_inferred_roots(db_session, v, hide_obsolete=True,
-                                       limit=50, offset=0)
+    roots, _ = await fetch_inferred_roots(db_session, v, hide_obsolete=True,
+                                          limit=50, offset=0)
     assert [r["iri"] for r in roots] == [OWL_NOTHING, "http://x/Ok"]
     assert roots[0]["has_children"] is True
 
@@ -326,8 +326,8 @@ async def test_owl_nothing_is_absent_when_everything_is_satisfiable(db_session):
                         kinds=(INFERRED_KIND,))
     await replace_inferred_roots(db_session, v, {"http://x/Ok"})
 
-    roots = await fetch_inferred_roots(db_session, v, hide_obsolete=True,
-                                       limit=50, offset=0)
+    roots, _ = await fetch_inferred_roots(db_session, v, hide_obsolete=True,
+                                          limit=50, offset=0)
     assert [r["iri"] for r in roots] == ["http://x/Ok"]
 
 
@@ -338,6 +338,93 @@ async def test_children_of_owl_nothing_are_the_unsatisfiable_classes(db_session)
     await replace_edges(db_session, v, [("http://x/Bad", OWL_NOTHING, INFERRED_KIND)],
                         kinds=(INFERRED_KIND,))
 
-    kids = await fetch_inferred_children(db_session, v, OWL_NOTHING,
-                                         hide_obsolete=True, limit=50, offset=0)
+    kids, _ = await fetch_inferred_children(db_session, v, OWL_NOTHING,
+                                            hide_obsolete=True, limit=50, offset=0)
     assert [k["iri"] for k in kids] == ["http://x/Bad"]
+
+
+# ── paging ────────────────────────────────────────────────────────────────────
+
+async def _seed_flat(db, v, n, *, unsat=False):
+    iris = [f"http://x/{i}" for i in range(n)]
+    for i, iri in enumerate(iris):
+        await _seed_class(db, v, iri, f"L{i}")
+    await replace_inferred_roots(db, v, set(iris))
+    if unsat:
+        await _seed_class(db, v, "http://x/Bad", "Bad")
+        await replace_edges(db, v, [("http://x/Bad", OWL_NOTHING, INFERRED_KIND)],
+                            kinds=(INFERRED_KIND,))
+    return iris
+
+
+@pytest.mark.anyio
+async def test_root_pages_cover_every_class_once(db_session):
+    """The list used to stop at a fixed length without saying so."""
+    v = "v-rootpages"
+    iris = await _seed_flat(db_session, v, 5, unsat=True)
+    got, more = [], []
+    for offset in (0, 2, 4):
+        page, has_more = await fetch_inferred_roots(
+            db_session, v, hide_obsolete=True, limit=2, offset=offset)
+        got += [r["iri"] for r in page]
+        more.append(has_more)
+    assert got == [OWL_NOTHING, *iris]  # owl:Nothing once, and on top of the limit
+    assert more == [True, True, False]
+
+
+@pytest.mark.anyio
+async def test_no_more_after_an_exactly_full_last_page(db_session):
+    v = "v-full"
+    await _seed_flat(db_session, v, 2)
+    _, has_more = await fetch_inferred_roots(
+        db_session, v, hide_obsolete=True, limit=2, offset=0)
+    assert has_more is False
+
+
+@pytest.mark.anyio
+async def test_child_pages_report_whether_more_follow(db_session):
+    v = "v-kidpages"
+    iris = await _seed_flat(db_session, v, 3)
+    await replace_edges(db_session, v, [(i, "http://x/P", INFERRED_KIND) for i in iris],
+                        kinds=(INFERRED_KIND,))
+    first, more = await fetch_inferred_children(
+        db_session, v, "http://x/P", hide_obsolete=True, limit=2, offset=0)
+    last, end = await fetch_inferred_children(
+        db_session, v, "http://x/P", hide_obsolete=True, limit=2, offset=2)
+    assert [k["iri"] for k in first + last] == iris
+    assert (more, end) == (True, False)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stored", [True, False])
+async def test_endpoint_pages_the_same_with_and_without_a_stored_tree(
+        db_session, monkeypatch, stored):
+    from types import SimpleNamespace
+
+    from ontoexplorer.api import ontologies
+    from ontoexplorer.clients import reasoning
+
+    v = f"v-endpoint-{stored}"
+    iris = [f"http://x/{i}" for i in range(3)]
+    if stored:
+        await _seed_flat(db_session, v, 3, unsat=True)
+    else:
+        for i, iri in enumerate([*iris, "http://x/Bad"]):
+            await _seed_class(db_session, v, iri, f"L{i}")
+
+    async def version(*_a, **_k):
+        return SimpleNamespace(reasoner="km", reason_repairs=None)
+
+    async def classification(*_a, **_k):
+        return {"direct_superclasses": {}, "superclasses": {},
+                "unsatisfiable": ["http://x/Bad"]}
+
+    monkeypatch.setattr(ontologies, "_get_version_or_404", version)
+    monkeypatch.setattr(reasoning, "get_classification", classification)
+
+    pages = [await ontologies.inferred_children(
+        "o1", v, cls=ontologies._OWL_THING, lang=None, hide_obsolete=True,
+        limit=2, offset=offset, db=db_session) for offset in (0, 2)]
+    assert [[t["iri"] for t in p["terms"]] for p in pages] == [
+        [OWL_NOTHING, *iris[:2]], iris[2:]]
+    assert [p["has_more"] for p in pages] == [True, False]

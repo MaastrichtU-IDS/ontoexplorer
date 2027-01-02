@@ -786,8 +786,8 @@ async def has_materialised_inferred(db: AsyncSession, version_id: str) -> bool:
 async def fetch_inferred_children(
     db: AsyncSession, version_id: str, parent: str, *,
     hide_obsolete: bool, limit: int, offset: int, lang: str | None = None,
-) -> list[dict]:
-    """Direct inferred children of `parent`, each flagged as expandable."""
+) -> tuple[list[dict], bool]:
+    """One page of the direct inferred children of `parent`, and whether more follow."""
     obsolete_sql = "AND e.deprecated = false" if hide_obsolete else ""
     rows = (await db.execute(text(f"""
         SELECT e.iri, e.primary_label, e.primary_lang, e.labels, e.source,
@@ -805,19 +805,19 @@ async def fetch_inferred_children(
         ORDER BY lower(e.primary_label), e.iri
         LIMIT :limit OFFSET :offset
     """), {"v": version_id, "kind": INFERRED_KIND, "parent": parent,
-           "limit": limit, "offset": offset})).all()
-    return _rows_to_terms(rows, lang)
+           "limit": limit + 1, "offset": offset})).all()
+    return _rows_to_terms(rows[:limit], lang), len(rows) > limit
 
 
 async def fetch_inferred_roots(
     db: AsyncSession, version_id: str, *,
     hide_obsolete: bool, limit: int, offset: int, lang: str | None = None,
-) -> list[dict]:
-    """Top level of the inferred tree.
+) -> tuple[list[dict], bool]:
+    """One page of the inferred tree's top level, and whether more follow.
 
     owl:Nothing is prepended when anything is unsatisfiable, so the broken
     classes are reachable from the root — it is a synthetic node, derived from
-    the edges rather than stored as a root.
+    the edges rather than stored as a root. It comes on top of `limit`.
     """
     obsolete_sql = "AND e.deprecated = false" if hide_obsolete else ""
     rows = (await db.execute(text(f"""
@@ -836,8 +836,8 @@ async def fetch_inferred_roots(
         ORDER BY lower(e.primary_label), e.iri
         LIMIT :limit OFFSET :offset
     """), {"v": version_id, "kind": INFERRED_KIND,
-           "limit": limit, "offset": offset})).all()
-    roots = _rows_to_terms(rows, lang)
+           "limit": limit + 1, "offset": offset})).all()
+    roots = _rows_to_terms(rows[:limit], lang)
 
     if offset == 0:
         unsat = (await db.execute(
@@ -848,7 +848,7 @@ async def fetch_inferred_roots(
         if unsat is not None:
             roots.insert(0, {"iri": _OWL_NOTHING, "label": "Nothing",
                              "lang": None, "has_children": True, "source": ""})
-    return roots
+    return roots, len(rows) > limit
 
 
 # ── individuals ───────────────────────────────────────────────────────────────

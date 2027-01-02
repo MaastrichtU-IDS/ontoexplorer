@@ -7,6 +7,34 @@ import SourceBadge from './SourceBadge'
 
 type Mode = 'asserted' | 'inferred'
 
+interface ShowMoreProps {
+  shown: number
+  depth: number
+  loading: boolean
+  onClick: () => void
+}
+
+/** Last row of a level whose list is not complete yet. */
+function ShowMore({ shown, depth, loading, onClick }: ShowMoreProps) {
+  return (
+    <li>
+      <button
+        type="button"
+        disabled={loading}
+        onClick={onClick}
+        // The tree handles Enter and the arrow keys itself.
+        onKeyDown={e => e.stopPropagation()}
+        style={{
+          padding: `4px 8px 4px ${26 + depth * 12}px`, background: 'none', border: 'none',
+          color: 'var(--accent)', cursor: loading ? 'default' : 'pointer', fontSize: 'var(--font-size-sm)',
+        }}
+      >
+        {loading ? 'Loading…' : `Show more (first ${shown.toLocaleString('en')} shown)`}
+      </button>
+    </li>
+  )
+}
+
 interface NodeProps {
   ontologyId: string
   versionId: string
@@ -70,7 +98,7 @@ function TreeNode({ ontologyId, versionId, term, depth, nodeKey, selectedIri, fo
     hideObsolete,
   )
 
-  const { data: childData, isLoading } = mode === 'asserted' ? asserted : inferred
+  const { data: childData, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = mode === 'asserted' ? asserted : inferred
   const children: Term[] = (childData as any)?.terms ?? []
 
   const isSelected = selectedIri === term.iri
@@ -183,6 +211,9 @@ function TreeNode({ ontologyId, versionId, term, depth, nodeKey, selectedIri, fo
               lang={lang}
             />
           ))}
+          {hasNextPage && (
+            <ShowMore shown={children.length} depth={depth + 1} loading={isFetchingNextPage} onClick={() => fetchNextPage()} />
+          )}
         </ul>
       )}
     </li>
@@ -213,7 +244,7 @@ export default function ClassTree({ ontologyId, versionId, selectedIri, onSelect
   const asserted = useClassTreeNodes(mode === 'asserted' ? ontologyId : null, mode === 'asserted' ? versionId : null, null, entityType, hideInverse, hideObsolete, lang)
   const inferred = useInferredTreeNodes(mode === 'inferred' ? ontologyId : null, mode === 'inferred' ? versionId : null, null, lang, hideObsolete)
 
-  const { data, isLoading } = mode === 'asserted' ? asserted : inferred
+  const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = mode === 'asserted' ? asserted : inferred
   const roots: Term[] = (data as any)?.terms ?? []
   const reasoningAvailable = mode === 'inferred' ? (data as any)?.reasoning_available !== false : true
 
@@ -373,6 +404,9 @@ export default function ClassTree({ ontologyId, versionId, selectedIri, onSelect
             lang={lang}
           />
         ))}
+        {hasNextPage && (
+          <ShowMore shown={roots.length} depth={0} loading={isFetchingNextPage} onClick={() => fetchNextPage()} />
+        )}
       </ul>
     </div>
   )
