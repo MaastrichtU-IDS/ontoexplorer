@@ -607,6 +607,51 @@ class InferredParents:
                            for q in found if q != p)]
 
 
+def _top_loops(parents_of: dict[str, list[str]]) -> list[list[str]]:
+    """Groups of classes that are each other's ancestors and have no parent outside.
+
+    Nothing leads to such a group from the top of the tree, so it would be hidden
+    with everything below it. Tarjan's algorithm, iterative so that a deep hierarchy
+    cannot exhaust the stack; every class in `parents_of` is visited once.
+    """
+    order: dict[str, int] = {}
+    low: dict[str, int] = {}
+    group_of: dict[str, int] = {}
+    path: list[str] = []
+    loops: list[list[str]] = []
+    groups = 0
+    for start in parents_of:
+        if start in order:
+            continue
+        order[start] = low[start] = len(order)
+        path.append(start)
+        work = [(start, iter(parents_of[start]))]
+        while work:
+            cls, todo = work[-1]
+            for p in todo:
+                if p not in order:
+                    order[p] = low[p] = len(order)
+                    path.append(p)
+                    work.append((p, iter(parents_of.get(p, ()))))
+                    break
+                if p not in group_of:
+                    low[cls] = min(low[cls], order[p])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[cls])
+                if low[cls] == order[cls]:
+                    group = []
+                    while not group or group[-1] != cls:
+                        group.append(path.pop())
+                        group_of[group[-1]] = groups
+                    if len(group) > 1 and all(
+                            group_of[p] == groups for c in group for p in parents_of.get(c, ())):
+                        loops.append(sorted(group))
+                    groups += 1
+    return loops
+
+
 def reduce_direct_inferred(
     direct_superclasses: dict[str, list[str]],
     superclasses: dict[str, list[str]],
@@ -630,6 +675,9 @@ def reduce_direct_inferred(
       * A class absent from both maps is still a root: EL reasoners omit classes
         with no non-trivial subsumptions, and those are exactly the top-level
         classes with no subclasses.
+      * Classes stated to be below each other are equivalent. If none of them has a
+        parent outside the group, they are placed side by side like other equivalent
+        classes: below the parent inferred for them, or else as roots.
 
     `declared_classes`, when given, is the set of classes actually declared in
     the ontology (owl:Class / rdfs:Class) — the only classes that are navigable
@@ -648,8 +696,7 @@ def reduce_direct_inferred(
     behaviour is unchanged (every class is a candidate node). See issue #180.
     """
     unsat = set(unsatisfiable or ())
-    edges: list[tuple[str, str, str]] = []
-    roots: set[str] = set()
+    parents_of: dict[str, list[str]] = {}
 
     inferred_parents = InferredParents(direct_superclasses, superclasses)
 
@@ -686,11 +733,21 @@ def reduce_direct_inferred(
         if cls in unsat and _OWL_NOTHING not in parents:
             parents.append(_OWL_NOTHING)
 
-        if parents:
-            edges.extend((cls, p, INFERRED_KIND) for p in parents)
-        else:
-            roots.add(cls)
-    return edges, roots
+        parents_of[cls] = parents
+
+    for loop in _top_loops(parents_of):
+        above = {p for c in loop
+                 for p in inferred_parents.nearest_inferred(c, among=declared_classes)}
+        for c in loop:
+            parents_of[c] = sorted(above.difference(loop))
+    # A parent placed above a loop can itself lead back to it if the classification
+    # is incomplete. Those loops go to the top.
+    for loop in _top_loops(parents_of):
+        for c in loop:
+            parents_of[c] = []
+
+    edges = [(c, p, INFERRED_KIND) for c, parents in parents_of.items() for p in parents]
+    return edges, {c for c, parents in parents_of.items() if not parents}
 
 
 async def replace_inferred_roots(db: AsyncSession, version_id: str, iris) -> int:
