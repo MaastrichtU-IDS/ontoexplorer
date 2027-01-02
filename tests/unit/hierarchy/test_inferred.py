@@ -245,6 +245,14 @@ async def test_not_materialised_until_reasoning_has_written_edges(db_session):
 
 
 @pytest.mark.anyio
+async def test_flat_tree_with_roots_but_no_edges_is_materialised(db_session):
+    """No class is below another: every class is a root and there are no edges."""
+    await replace_inferred_roots(db_session, "v-flat", {"http://x/A", "http://x/B"})
+    assert await has_materialised_inferred(db_session, "v-flat") is True
+    assert await has_materialised_inferred(db_session, "v-other") is False
+
+
+@pytest.mark.anyio
 async def test_inferred_children_come_back_with_labels_and_expandability(db_session):
     v = "v-ic"
     for iri, lbl in [("http://x/A", "Alpha"), ("http://x/B", "Beta"),

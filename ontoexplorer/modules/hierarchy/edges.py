@@ -766,13 +766,18 @@ async def replace_inferred_roots(db: AsyncSession, version_id: str, iris) -> int
 
 
 async def has_materialised_inferred(db: AsyncSession, version_id: str) -> bool:
-    """Whether reasoning has written this version's inferred edges.
+    """Whether reasoning has written this version's inferred tree.
+
+    Roots count as well as edges: when no class is below another, the tree is a
+    flat list of roots with no edges at all.
 
     Absence means "not reasoned, or reasoned before this shipped" — the caller
     falls back rather than showing an empty inferred tree.
     """
     found = (await db.execute(
-        text("SELECT 1 FROM hierarchy_edge WHERE version_id = :v AND kind = :k LIMIT 1"),
+        text("SELECT 1 WHERE EXISTS (SELECT 1 FROM hierarchy_edge"
+             " WHERE version_id = :v AND kind = :k)"
+             " OR EXISTS (SELECT 1 FROM inferred_root WHERE version_id = :v)"),
         {"v": version_id, "k": INFERRED_KIND},
     )).scalar()
     return found is not None
